@@ -387,21 +387,19 @@ export function DemoBanner({ demo }) {
   );
 }
 
-// spends, revenue - spends and customers: the period's stat cards
+// all-time spends & revenue - spends, plus customers for the chosen period
 export function PeriodTiles({ data }) {
-  const t = data.money.totals;
-  const prev = data.previous;
+  const all = data.totals ?? data.money.totals;
+  const spendsCount = data.totals?.spendsCount ?? data.spendCategories.reduce((s, x) => s + x.count, 0);
   const c = data.customers;
   const newPct = c.total ? (c.new / c.total) * 100 : 0;
   return (
     <>
-      <Tile label="Total spends" value={rs(t.spends)} icon={Wallet} tone="red"
-        change={<Change now={t.spends} before={prev?.spends} goodWhenUp={false} />}
-        foot={`${data.spendCategories.reduce((s, x) => s + x.count, 0)} entries on the Spend page`} />
-      <Tile label="Revenue − Spends" value={rs(t.net)} icon={Scale} tone={t.net >= 0 ? 'green' : 'red'}
-        valueClass={t.net >= 0 ? 'text-gray-900' : 'text-red-600'}
-        change={<Change now={t.net} before={prev?.net} goodWhenUp />}
-        foot={`${rs(t.revenue)} revenue − ${rs(t.spends)} spends`} />
+      <Tile label="Total spends" value={rs(all.spends)} icon={Wallet} tone="red"
+        foot={`All time · ${fmt(spendsCount)} entries on the Spend page`} />
+      <Tile label="Revenue − Spends" value={rs(all.net)} icon={Scale} tone={all.net >= 0 ? 'green' : 'red'}
+        valueClass={all.net >= 0 ? 'text-gray-900' : 'text-red-600'}
+        foot={`All time · ${rs(all.revenue)} revenue − ${rs(all.spends)} spends`} />
       <Tile label="Customers who ordered" value={fmt(c.total)} icon={Users} tone="purple"
         foot={c.total ? `${fmt(c.new)} new · ${fmt(c.returning)} returning` : 'WhatsApp + On Call, by phone number'}>
         {c.total > 0 && (

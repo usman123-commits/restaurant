@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { orderKind, moneySeries, spendSeries, spendsByCategory, areaStats, customerStats, liveBoard } from '../server/shared/insights.js';
+import { orderKind, moneySeries, spendSeries, spendsByCategory, areaStats, customerStats, liveBoard, totalRevenue } from '../server/shared/insights.js';
 
 const at = (s) => new Date(s);
 const o = (extra) => ({ status: 'delivered', totalAmount: 1000, timestamp: at('2026-10-10T15:00:00Z'), ...extra });
@@ -101,4 +101,16 @@ test('live board: open orders oldest first, minutes waiting, late ones flagged',
     { now },
   );
   assert.deepEqual(b.map((x) => [x.orderId, x.minutesTotal, x.minutesInStatus, x.late]), [['C', 60, 30, true], ['B', 50, 50, true], ['A', 10, 10, false]]);
+});
+
+test('totalRevenue: sums all non-cancelled orders regardless of date', () => {
+  assert.equal(
+    totalRevenue([
+      o({ totalAmount: 1200, timestamp: at('2026-06-01T10:00:00Z') }),
+      o({ totalAmount: 800, timestamp: at('2026-12-15T10:00:00Z') }),
+      o({ totalAmount: 5000, status: 'cancelled', timestamp: at('2026-12-15T10:00:00Z') }),
+      o({ totalAmount: '300' }),
+    ]),
+    2300,
+  );
 });

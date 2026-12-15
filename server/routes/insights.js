@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { Order, Spend } from '../models.js';
-import { moneySeries, spendSeries, spendsByCategory, areaStats, customerStats, liveBoard } from '../shared/insights.js';
+import { moneySeries, spendSeries, spendsByCategory, areaStats, customerStats, liveBoard, totalRevenue } from '../shared/insights.js';
 
 // Dashboard sections (spends, delivery areas, customers) and the live board. Demo records
 // (demo: true, from server/scripts/demoData.js) are included and counted, so the charts can be
@@ -27,18 +27,28 @@ router.get('/', async (req, res) => {
     // the period just before, as long as this one (for the "vs previous period" chips)
     const prevFrom = new Date(+from - (+to - +from));
     const projection = { timestamp: 1, totalAmount: 1, status: 1, orderType: 1, phone: 1, profileName: 1, deliveryAddress: 1, deliveryArea: 1, deliveryCharge: 1, demo: 1 };
-    const [orders, allOrders, spends, prevOrders, prevSpends] = await Promise.all([
+    const [orders, allOrders, spends, prevOrders, prevSpends, spendTotals] = await Promise.all([
       Order.find({ timestamp: { $gte: from, $lt: to } }, projection).lean(),
-      // every order: first / last order of each customer (new vs returning, lapsed)
+      // every order: first / last order of each customer (new vs returning, lapsed) and all-time revenue
       Order.find({}, { phone: 1, profileName: 1, timestamp: 1, totalAmount: 1, status: 1, orderType: 1, deliveryAddress: 1, demo: 1 }).lean(),
       Spend.find({ timestamp: { $gte: from, $lt: to } }).lean(),
       Order.find({ timestamp: { $gte: prevFrom, $lt: from }, status: { $ne: 'cancelled' } }, { totalAmount: 1 }).lean(),
       Spend.find({ timestamp: { $gte: prevFrom, $lt: from } }, { amount: 1 }).lean(),
+      Spend.aggregate([{ $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } }]),
     ]);
     const prevRevenue = sum(prevOrders, (o) => o.totalAmount);
     const prevSpent = sum(prevSpends, (s) => s.amount);
+    const allTimeRevenue = totalRevenue(allOrders);
+    const allTimeSpends = Number(spendTotals[0]?.total) || 0;
+    const allTimeSpendsCount = Number(spendTotals[0]?.count) || 0;
     res.json({
       range: { from, to },
+      totals: {
+        revenue: allTimeRevenue,
+        spends: allTimeSpends,
+        net: allTimeRevenue - allTimeSpends,
+        spendsCount: allTimeSpendsCount,
+      },
       money: moneySeries(orders, spends, { from, to }),
       previous: { revenue: prevRevenue, spends: prevSpent, net: prevRevenue - prevSpent },
       spendSeries: spendSeries(spends, { from, to }),

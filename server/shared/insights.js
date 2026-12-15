@@ -16,6 +16,15 @@ export const KIND_LABEL = { whatsapp: 'WhatsApp', on_call: 'On Call', dine_in: '
 const counts = (o) => o && o.status !== 'cancelled'; // cancelled orders bring no money
 const amount = (o) => Number(o?.totalAmount) || 0;
 
+// All-time revenue across non-cancelled orders
+export function totalRevenue(orders) {
+  let sum = 0;
+  for (const o of orders) {
+    if (counts(o)) sum += amount(o);
+  }
+  return sum;
+}
+
 // "2026-10-18" in the restaurant's time zone
 export const dayKey = (d, tz = TZ) => new Date(d).toLocaleDateString('en-CA', { timeZone: tz });
 const monthKey = (d, tz = TZ) => dayKey(d, tz).slice(0, 7);
