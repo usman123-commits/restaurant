@@ -72,15 +72,16 @@ router.get('/tabs', async (req, res) => {
 router.get('/customers', async (req, res) => {
   try {
     const raw = String(req.query.q || '').trim().slice(0, 40);
-    const digits = raw.replace(/\D/g, '');
+    const digits = raw.replace(/\D/g, '').slice(0, 12);
     if (!digits) return res.json({ customers: [] });
 
-    const patterns = [escapeRegex(digits)];
-    // Match both local 03xx... and WhatsApp 923xx... formats
+    const spaced = (d) => d.split('').map(escapeRegex).join('\\s*');
+    const patterns = [spaced(digits)];
+    // Match both local 03xx... and WhatsApp 923xx... formats (with or without spaces)
     if (digits.startsWith('0') && digits.length > 1) {
-      patterns.push(escapeRegex('92' + digits.slice(1)));
+      patterns.push(spaced('92' + digits.slice(1)));
     } else if (digits.startsWith('92') && digits.length > 2) {
-      patterns.push(escapeRegex('0' + digits.slice(2)));
+      patterns.push(spaced('0' + digits.slice(2)));
     }
     const phoneRe = new RegExp(patterns.join('|'), 'i');
     const validPhone = { $regex: /\d{7,}/, $not: /dine|not_provided/i };

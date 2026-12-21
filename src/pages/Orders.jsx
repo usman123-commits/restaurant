@@ -58,6 +58,15 @@ function getTodayStr() {
   return `${y}-${m}-${day}`;
 }
 
+function formatPhoneNumber(raw) {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (digits.startsWith('92') && digits.length === 12) {
+    digits = '0' + digits.slice(2);
+  }
+  digits = digits.slice(0, 11);
+  return digits.length > 4 ? `${digits.slice(0, 4)} ${digits.slice(4)}` : digits;
+}
+
 function getYesterdayStr() {
   const d = new Date();
   d.setDate(d.getDate() - 1);
@@ -790,9 +799,11 @@ export default function Orders() {
                   <div className="relative">
                     <input
                       type="tel"
+                      inputMode="numeric"
+                      maxLength={12}
                       value={phone}
                       onChange={(e) => {
-                        setPhone(e.target.value);
+                        setPhone(formatPhoneNumber(e.target.value));
                         if (newOrderType === 'phone_call') setShowPhoneSuggestions(true);
                       }}
                       onFocus={() => {
@@ -812,13 +823,13 @@ export default function Orders() {
                               type="button"
                               onMouseDown={(e) => {
                                 e.preventDefault();
-                                setPhone(c.phone);
+                                setPhone(formatPhoneNumber(c.phone));
                                 if (c.profileName) setProfileName(c.profileName);
                                 setShowPhoneSuggestions(false);
                               }}
                               className="w-full px-3.5 py-2 text-left hover:bg-brand-50/60 flex items-center justify-between gap-2 transition-colors"
                             >
-                              <span className="text-sm font-semibold text-gray-900 tabular-nums">{c.phone}</span>
+                              <span className="text-sm font-semibold text-gray-900 tabular-nums">{formatPhoneNumber(c.phone)}</span>
                               {c.profileName && (
                                 <span className="text-xs text-gray-500 truncate">{c.profileName}</span>
                               )}
