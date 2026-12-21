@@ -80,6 +80,7 @@ router.post('/', async (req, res) => {
       notes = '',
       status = 'preparing',
       orderType = 'dine_in', // this endpoint backs the dashboard's New Order form
+      timestamp: clientTimestamp,
     } = req.body;
 
     if (!ORDER_TYPES.includes(orderType)) {
@@ -101,7 +102,14 @@ router.post('/', async (req, res) => {
     }
 
     const orderId = `OTTO-${Date.now()}`;
-    const timestamp = new Date();
+    let timestamp = new Date();
+    if (clientTimestamp) {
+      const parsed = new Date(clientTimestamp);
+      if (isNaN(parsed.getTime())) {
+        return res.status(400).json({ error: 'Invalid order date' });
+      }
+      timestamp = parsed;
+    }
 
     const parsedItems = items.map((it) => ({
       name:  it.name || it.item || '',
@@ -126,7 +134,7 @@ router.post('/', async (req, res) => {
       deliveryAddress: deliveryAddress.trim() || 'Dine In',
       orderType,
       status: status.toLowerCase() || 'preparing',
-      statusHistory: [{ status: status.toLowerCase() || 'preparing', at: new Date(), by: 'dashboard' }],
+      statusHistory: [{ status: status.toLowerCase() || 'preparing', at: timestamp, by: 'dashboard' }],
       notes: notes.trim() || '',
     });
 

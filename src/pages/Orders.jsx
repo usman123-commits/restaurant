@@ -92,6 +92,7 @@ export default function Orders() {
   const [phone, setPhone] = useState('');
   // New Order form: 'dine_in' (eaten here) or 'phone_call' (taken by phone, delivered by rider)
   const [newOrderType, setNewOrderType] = useState('dine_in');
+  const [orderDate, setOrderDate] = useState(getTodayStr);
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [notes, setNotes] = useState('');
   const [orderItems, setOrderItems] = useState([]);
@@ -228,6 +229,22 @@ export default function Orders() {
 
     try {
       const finalPhone = phone.trim() ? phone.trim() : 'not_provided';
+      const now = new Date();
+      let timestamp = now.toISOString();
+      if (orderDate) {
+        const [y, m, d] = orderDate.split('-').map(Number);
+        if (y && m && d) {
+          timestamp = new Date(
+            y,
+            m - 1,
+            d,
+            now.getHours(),
+            now.getMinutes(),
+            now.getSeconds(),
+            now.getMilliseconds()
+          ).toISOString();
+        }
+      }
       const res = await fetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -237,6 +254,7 @@ export default function Orders() {
           phone: finalPhone,
           deliveryAddress: onCall ? deliveryAddress.trim() : 'Dine In',
           orderType: newOrderType,
+          timestamp,
           items: orderItems,
           totalAmount: orderTotal,
           notes: notes.trim(),
@@ -251,6 +269,7 @@ export default function Orders() {
         setIsCreateModalOpen(false);
         // Reset form
         setNewOrderType('dine_in');
+        setOrderDate(getTodayStr());
         setDeliveryAddress('');
         setProfileName('Dine-In Customer');
         setPhone('');
@@ -306,6 +325,7 @@ export default function Orders() {
             type="button"
             onClick={() => {
               setNewOrderType('dine_in');
+              setOrderDate(getTodayStr());
               setDeliveryAddress('');
               setProfileName('Dine-In Customer');
               setPhone('');
@@ -637,9 +657,8 @@ export default function Orders() {
                 </div>
                 <div>
                   <h3 className="font-bold text-lg text-gray-900 leading-tight">
-                    {newOrderType === 'phone_call' ? 'Create Phone Order' : 'Create Dine-In Order'}
+                    Create Order
                   </h3>
-                  <p className="text-xs text-gray-400">Order ID & Timestamp will be assigned automatically</p>
                 </div>
               </div>
               <button
@@ -662,7 +681,7 @@ export default function Orders() {
 
               {/* Customer Info Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="sm:col-span-2">
+                <div>
                   <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
                     Order Type
                   </label>
@@ -684,6 +703,19 @@ export default function Orders() {
                     </select>
                     <ChevronDown size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                    Order Date
+                  </label>
+                  <input
+                    type="date"
+                    value={orderDate}
+                    onChange={(e) => setOrderDate(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
+                  />
                 </div>
 
                 <div>
