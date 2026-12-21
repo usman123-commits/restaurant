@@ -940,7 +940,7 @@ export default function Orders() {
                       >
                         <option value="">-- Choose Item --</option>
                         {availableItems.map((item, idx) => (
-                          <option key={item.item || item.name || idx} value={item.item || item.name}>
+                          <option key={item._id || `${item.category}-${item.item || item.name}-${idx}`} value={item.item || item.name}>
                             {item.item || item.name} (Rs. {fmt(item.price)})
                           </option>
                         ))}
