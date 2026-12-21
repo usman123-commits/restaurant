@@ -28,6 +28,8 @@ const orderSchema = new Schema({
   items:           [{ name: String, qty: Number, price: Number }],
   totalAmount:     { type: Number, default: 0 },
   deliveryAddress: { type: String, default: 'Dine In' },
+  deliveryArea:    { type: String, default: '' },
+  deliveryCharge:  { type: Number, default: 0 },
   // One of ORDER_TYPES (server/shared/orderTabs.js). No default on purpose: a missing
   // value means "unknown" and the dashboard falls back to guessing from the address.
   orderType:       { type: String, enum: ORDER_TYPES },

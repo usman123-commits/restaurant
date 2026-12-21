@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import {
   ShoppingBag,
   Clock,
@@ -17,6 +17,7 @@ import { useStaleData, invalidateCache } from '../hooks/useStaleData';
 import LoadMoreButton from '../components/LoadMoreButton';
 import LoadingBar from '../components/LoadingBar';
 import { TAB_NAMES as tabs, isDineIn, isPhoneCall, matchesTab } from '../../server/shared/orderTabs.js';
+import { DEFAULT_AREAS } from '../../server/shared/deliveryAreas.js';
 import { usePagedList, usePrefetchInto, useDebouncedValue, localDayRange, buildUrl } from '../hooks/usePagedList';
 
 import { OrdersSkeleton } from '../components/Skeleton';
@@ -93,7 +94,10 @@ export default function Orders() {
   // New Order form: 'dine_in' (eaten here) or 'phone_call' (taken by phone, delivered by rider)
   const [newOrderType, setNewOrderType] = useState('dine_in');
   const [orderDate, setOrderDate] = useState(getTodayStr);
+  const [deliveryArea, setDeliveryArea] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [phoneSuggestions, setPhoneSuggestions] = useState([]);
+  const [showPhoneSuggestions, setShowPhoneSuggestions] = useState(false);
   const [notes, setNotes] = useState('');
   const [orderItems, setOrderItems] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -136,6 +140,41 @@ export default function Orders() {
   const { data: rawMenu } = useStaleData('/api/menu');
   const menuList = Array.isArray(rawMenu) ? rawMenu : [];
   const categories = ['All', ...new Set(menuList.map((m) => m.category).filter(Boolean))];
+
+  // Delivery areas for On Call orders (from Settings -> WhatsApp bot, falling back to defaults)
+  const { data: botSettings } = useStaleData('/api/settings/bot');
+  const deliveryAreas = botSettings?.deliveryAreas?.length ? botSettings.deliveryAreas : DEFAULT_AREAS;
+
+  // Phone number autocomplete suggestions for On Call orders
+  useEffect(() => {
+    if (!isCreateModalOpen || newOrderType !== 'phone_call') {
+      setPhoneSuggestions([]);
+      return;
+    }
+    const q = phone.trim();
+    if (!/\d/.test(q)) {
+      setPhoneSuggestions([]);
+      return;
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/orders/customers?q=${encodeURIComponent(q)}`, {
+          credentials: 'include',
+          signal: ctrl.signal,
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        setPhoneSuggestions(Array.isArray(json.customers) ? json.customers : []);
+      } catch {
+        // aborted or network error
+      }
+    }, 180);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [isCreateModalOpen, newOrderType, phone]);
 
   const availableItems = selectedCategory === 'All'
     ? menuList
@@ -206,7 +245,12 @@ export default function Orders() {
     setOrderItems((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const orderTotal = orderItems.reduce((sum, it) => sum + (it.price * it.qty), 0);
+  const selectedAreaObj = newOrderType === 'phone_call'
+    ? deliveryAreas.find((a) => a.name === deliveryArea)
+    : null;
+  const deliveryCharge = selectedAreaObj ? (Number(selectedAreaObj.charge) || 0) : 0;
+  const itemsSubtotal = orderItems.reduce((sum, it) => sum + (it.price * it.qty), 0);
+  const orderTotal = itemsSubtotal + deliveryCharge;
 
   const handleCreateOrder = async (e) => {
     e.preventDefault();
@@ -219,8 +263,8 @@ export default function Orders() {
       setFormError('Phone number is required for phone orders.');
       return;
     }
-    if (onCall && !deliveryAddress.trim()) {
-      setFormError('Delivery address is required for phone orders.');
+    if (onCall && !deliveryArea.trim()) {
+      setFormError('Delivery area is required for phone orders.');
       return;
     }
 
@@ -253,6 +297,8 @@ export default function Orders() {
           profileName: profileName.trim() || (onCall ? 'Phone Customer' : 'Dine-In Customer'),
           phone: finalPhone,
           deliveryAddress: onCall ? deliveryAddress.trim() : 'Dine In',
+          deliveryArea: onCall ? deliveryArea.trim() : '',
+          deliveryCharge,
           orderType: newOrderType,
           timestamp,
           items: orderItems,
@@ -270,7 +316,10 @@ export default function Orders() {
         // Reset form
         setNewOrderType('dine_in');
         setOrderDate(getTodayStr());
+        setDeliveryArea('');
         setDeliveryAddress('');
+        setPhoneSuggestions([]);
+        setShowPhoneSuggestions(false);
         setProfileName('Dine-In Customer');
         setPhone('');
         setNotes('');
@@ -326,7 +375,10 @@ export default function Orders() {
             onClick={() => {
               setNewOrderType('dine_in');
               setOrderDate(getTodayStr());
+              setDeliveryArea('');
               setDeliveryAddress('');
+              setPhoneSuggestions([]);
+              setShowPhoneSuggestions(false);
               setProfileName('Dine-In Customer');
               setPhone('');
               setNotes('');
@@ -735,30 +787,86 @@ export default function Orders() {
                   <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
                     {newOrderType === 'phone_call' ? <>Phone <span className="text-red-500">*</span></> : 'Phone (Optional)'}
                   </label>
-                  <input
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    required={newOrderType === 'phone_call'}
-                    placeholder={newOrderType === 'phone_call' ? 'Number to call back' : 'Leave blank for not_provided'}
-                    className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
-                  />
+                  <div className="relative">
+                    <input
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => {
+                        setPhone(e.target.value);
+                        if (newOrderType === 'phone_call') setShowPhoneSuggestions(true);
+                      }}
+                      onFocus={() => {
+                        if (newOrderType === 'phone_call' && phoneSuggestions.length > 0) setShowPhoneSuggestions(true);
+                      }}
+                      onBlur={() => setTimeout(() => setShowPhoneSuggestions(false), 150)}
+                      required={newOrderType === 'phone_call'}
+                      placeholder="0300 1234567"
+                      autoComplete="off"
+                      className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
+                    />
+                    {newOrderType === 'phone_call' && showPhoneSuggestions && phoneSuggestions.length > 0 && (
+                      <ul className="absolute left-0 right-0 top-full mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-20 max-h-48 overflow-y-auto divide-y divide-gray-100">
+                        {phoneSuggestions.map((c) => (
+                          <li key={c.phone}>
+                            <button
+                              type="button"
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                setPhone(c.phone);
+                                if (c.profileName) setProfileName(c.profileName);
+                                setShowPhoneSuggestions(false);
+                              }}
+                              className="w-full px-3.5 py-2 text-left hover:bg-brand-50/60 flex items-center justify-between gap-2 transition-colors"
+                            >
+                              <span className="text-sm font-semibold text-gray-900 tabular-nums">{c.phone}</span>
+                              {c.profileName && (
+                                <span className="text-xs text-gray-500 truncate">{c.profileName}</span>
+                              )}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 </div>
 
                 {newOrderType === 'phone_call' && (
-                  <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
-                      Delivery Address <span className="text-red-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={deliveryAddress}
-                      onChange={(e) => setDeliveryAddress(e.target.value)}
-                      required
-                      placeholder="House / street / area"
-                      className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
-                    />
-                  </div>
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                        Delivery Area <span className="text-red-500">*</span>
+                      </label>
+                      <div className="relative">
+                        <select
+                          value={deliveryArea}
+                          onChange={(e) => setDeliveryArea(e.target.value)}
+                          required
+                          className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50 appearance-none pr-9"
+                        >
+                          <option value="">-- Select Delivery Area --</option>
+                          {deliveryAreas.map((area) => (
+                            <option key={area.name} value={area.name}>
+                              {area.name} (Rs. {fmt(area.charge)})
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                        Delivery Address (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={deliveryAddress}
+                        onChange={(e) => setDeliveryAddress(e.target.value)}
+                        placeholder="House / street (optional)"
+                        className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
+                      />
+                    </div>
+                  </>
                 )}
 
                 <div className="sm:col-span-2">
@@ -918,6 +1026,12 @@ export default function Orders() {
                     ))}
 
                     {/* Total Summary Row */}
+                    {deliveryCharge > 0 && (
+                      <div className="px-4 py-2 bg-gray-50/60 flex items-center justify-between text-xs text-gray-600">
+                        <span>Delivery ({deliveryArea})</span>
+                        <span className="font-semibold">Rs. {fmt(deliveryCharge)}</span>
+                      </div>
+                    )}
                     <div className="px-4 py-3 bg-gray-50 flex items-center justify-between">
                       <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">
                         Total Amount

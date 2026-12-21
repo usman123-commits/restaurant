@@ -5,7 +5,7 @@ import {
   Tooltip, ResponsiveContainer
 } from 'recharts';
 import {
-  ShoppingBag, DollarSign, TrendingUp, Target,
+  ShoppingBag, Banknote, TrendingUp, Target,
   ChevronRight, ArrowRight, UtensilsCrossed
 } from 'lucide-react';
 import {
@@ -90,6 +90,7 @@ export default function Dashboard() {
     todayOrders = 0,
     todayRevenue = 0,
     totalOrders = 0,
+    totalRevenue = 0,
     avgOrderValue = 0,
     conversionRate,
     ordersByDay = [],
@@ -141,8 +142,9 @@ export default function Dashboard() {
       {/* All stat cards together: today, then the chosen period */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <Tile label="Today's Orders" value={fmt(todayOrders)} icon={ShoppingBag} tone="brand" />
-        <Tile label="Today's Revenue" value={`Rs. ${fmt(todayRevenue)}`} icon={DollarSign} tone="green" />
+        <Tile label="Today's Revenue" value={`Rs. ${fmt(todayRevenue)}`} icon={Banknote} tone="green" />
         <Tile label="Total Orders" value={fmt(totalOrders)} icon={TrendingUp} tone="blue" foot="All time" />
+        <Tile label="Total Revenue" value={`Rs. ${fmt(Math.round(ins.data?.totals?.revenue ?? totalRevenue))}`} icon={Banknote} tone="green" foot="All time" />
         <Tile label="Avg Order Value" value={`Rs. ${fmt(avgOrderValue)}`} icon={Target} tone="purple"
           foot={conversionRate != null ? `Conversion: ${(conversionRate * 100).toFixed(1)}%` : undefined} />
         {ins.data

@@ -1,7 +1,7 @@
 import { Router } from 'express';
-import { Order } from '../models.js';
+import { Order, Conversation } from '../models.js';
 import { ORDER_TABS, ORDER_TYPES, getTab, tabMongoFilter } from '../shared/orderTabs.js';
-import { clampLimit, parseCursor, fetchPage, timeRange, searchFilter, and } from '../lib/paging.js';
+import { clampLimit, parseCursor, fetchPage, timeRange, searchFilter, escapeRegex, and } from '../lib/paging.js';
 
 const router = Router();
 
@@ -68,6 +68,58 @@ router.get('/tabs', async (req, res) => {
   }
 });
 
+// GET /api/orders/customers?q=... -> matching customer phone numbers + names for autocomplete
+router.get('/customers', async (req, res) => {
+  try {
+    const raw = String(req.query.q || '').trim().slice(0, 40);
+    const digits = raw.replace(/\D/g, '');
+    if (!digits) return res.json({ customers: [] });
+
+    const patterns = [escapeRegex(digits)];
+    // Match both local 03xx... and WhatsApp 923xx... formats
+    if (digits.startsWith('0') && digits.length > 1) {
+      patterns.push(escapeRegex('92' + digits.slice(1)));
+    } else if (digits.startsWith('92') && digits.length > 2) {
+      patterns.push(escapeRegex('0' + digits.slice(2)));
+    }
+    const phoneRe = new RegExp(patterns.join('|'), 'i');
+    const validPhone = { $regex: /\d{7,}/, $not: /dine|not_provided/i };
+
+    const [orderMatches, convMatches] = await Promise.all([
+      Order.aggregate([
+        { $match: { phone: { $regex: phoneRe, $not: /dine|not_provided/i } } },
+        { $sort: { timestamp: -1 } },
+        { $group: { _id: '$phone', profileName: { $first: '$profileName' }, timestamp: { $first: '$timestamp' } } },
+        { $sort: { timestamp: -1 } },
+        { $limit: 10 },
+      ]),
+      Conversation.aggregate([
+        { $match: { phone: { ...validPhone, $regex: phoneRe } } },
+        { $sort: { timestamp: -1 } },
+        { $group: { _id: '$phone', profileName: { $first: '$profileName' }, timestamp: { $first: '$timestamp' } } },
+        { $sort: { timestamp: -1 } },
+        { $limit: 10 },
+      ]),
+    ]);
+
+    const byPhone = new Map();
+    for (const row of [...orderMatches, ...convMatches]) {
+      const phone = String(row._id || '').trim();
+      if (!phone || !/\d{7,}/.test(phone)) continue;
+      const name = String(row.profileName || '').trim();
+      const existing = byPhone.get(phone);
+      if (!existing || (!existing.profileName && name)) {
+        byPhone.set(phone, { phone, profileName: /dine-in customer/i.test(name) ? '' : name });
+      }
+    }
+
+    res.json({ customers: [...byPhone.values()].slice(0, 8) });
+  } catch (err) {
+    console.error('Error searching customers:', err.message);
+    res.status(500).json({ error: 'Failed to search customers' });
+  }
+});
+
 // POST /api/orders - manually create a new order (Dine-In, etc.)
 router.post('/', async (req, res) => {
   try {
@@ -77,6 +129,8 @@ router.post('/', async (req, res) => {
       items = [],
       totalAmount,
       deliveryAddress = 'Dine In',
+      deliveryArea = '',
+      deliveryCharge = 0,
       notes = '',
       status = 'preparing',
       orderType = 'dine_in', // this endpoint backs the dashboard's New Order form
@@ -86,14 +140,13 @@ router.post('/', async (req, res) => {
     if (!ORDER_TYPES.includes(orderType)) {
       return res.status(400).json({ error: `orderType must be one of: ${ORDER_TYPES.join(', ')}` });
     }
-    // Phone orders go out with a rider: they need a number to call back and a real address.
+    // Phone orders go out with a rider: they need a number to call back and a delivery area.
     if (orderType === 'phone_call') {
       if (!String(phone || '').trim()) {
         return res.status(400).json({ error: 'Phone number is required for phone orders' });
       }
-      const addr = String(deliveryAddress || '').trim();
-      if (!addr || /^dine[ -]?in$/i.test(addr)) {
-        return res.status(400).json({ error: 'Delivery address is required for phone orders' });
+      if (!String(deliveryArea || '').trim()) {
+        return res.status(400).json({ error: 'Delivery area is required for phone orders' });
       }
     }
 
@@ -131,7 +184,9 @@ router.post('/', async (req, res) => {
       profileName: profileName.trim() || (orderType === 'phone_call' ? 'Phone Customer' : 'Dine-In Customer'),
       items: parsedItems,
       totalAmount: computedTotal,
-      deliveryAddress: deliveryAddress.trim() || 'Dine In',
+      deliveryAddress: orderType === 'phone_call' ? deliveryAddress.trim() : (deliveryAddress.trim() || 'Dine In'),
+      deliveryArea: orderType === 'phone_call' ? String(deliveryArea || '').trim() : '',
+      deliveryCharge: orderType === 'phone_call' ? (Number(deliveryCharge) || 0) : 0,
       orderType,
       status: status.toLowerCase() || 'preparing',
       statusHistory: [{ status: status.toLowerCase() || 'preparing', at: timestamp, by: 'dashboard' }],
