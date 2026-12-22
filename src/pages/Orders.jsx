@@ -104,6 +104,7 @@ export default function Orders() {
   const [newOrderType, setNewOrderType] = useState('dine_in');
   const [orderDate, setOrderDate] = useState(getTodayStr);
   const [deliveryArea, setDeliveryArea] = useState('');
+  const [customDeliveryCharge, setCustomDeliveryCharge] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [phoneSuggestions, setPhoneSuggestions] = useState([]);
   const [showPhoneSuggestions, setShowPhoneSuggestions] = useState(false);
@@ -257,7 +258,13 @@ export default function Orders() {
   const selectedAreaObj = newOrderType === 'phone_call'
     ? deliveryAreas.find((a) => a.name === deliveryArea)
     : null;
-  const deliveryCharge = selectedAreaObj ? (Number(selectedAreaObj.charge) || 0) : 0;
+  const deliveryCharge = newOrderType !== 'phone_call'
+    ? 0
+    : deliveryArea === 'Others'
+      ? Math.max(0, Number(customDeliveryCharge) || 0)
+      : deliveryArea === 'No DC'
+        ? 0
+        : (selectedAreaObj ? (Number(selectedAreaObj.charge) || 0) : 0);
   const itemsSubtotal = orderItems.reduce((sum, it) => sum + (it.price * it.qty), 0);
   const orderTotal = itemsSubtotal + deliveryCharge;
 
@@ -326,6 +333,7 @@ export default function Orders() {
         setNewOrderType('dine_in');
         setOrderDate(getTodayStr());
         setDeliveryArea('');
+        setCustomDeliveryCharge('');
         setDeliveryAddress('');
         setPhoneSuggestions([]);
         setShowPhoneSuggestions(false);
@@ -385,6 +393,7 @@ export default function Orders() {
               setNewOrderType('dine_in');
               setOrderDate(getTodayStr());
               setDeliveryArea('');
+              setCustomDeliveryCharge('');
               setDeliveryAddress('');
               setPhoneSuggestions([]);
               setShowPhoneSuggestions(false);
@@ -872,7 +881,10 @@ export default function Orders() {
                       <div className="relative">
                         <select
                           value={deliveryArea}
-                          onChange={(e) => setDeliveryArea(e.target.value)}
+                          onChange={(e) => {
+                            setDeliveryArea(e.target.value);
+                            if (e.target.value !== 'Others') setCustomDeliveryCharge('');
+                          }}
                           required
                           className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50 appearance-none pr-9"
                         >
@@ -882,10 +894,32 @@ export default function Orders() {
                               {area.name} (Rs. {fmt(area.charge)})
                             </option>
                           ))}
+                          {!deliveryAreas.some((a) => a.name.toLowerCase() === 'no dc') && (
+                            <option value="No DC">No DC (Rs. 0)</option>
+                          )}
+                          {!deliveryAreas.some((a) => a.name.toLowerCase() === 'others') && (
+                            <option value="Others">Others</option>
+                          )}
                         </select>
                         <ChevronDown size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                       </div>
                     </div>
+
+                    {deliveryArea === 'Others' && (
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                          Delivery Charge (Rs.)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={customDeliveryCharge}
+                          onChange={(e) => setCustomDeliveryCharge(e.target.value)}
+                          placeholder="0"
+                          className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
+                        />
+                      </div>
+                    )}
 
                     <div>
                       <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
