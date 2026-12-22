@@ -141,11 +141,8 @@ router.post('/', async (req, res) => {
     if (!ORDER_TYPES.includes(orderType)) {
       return res.status(400).json({ error: `orderType must be one of: ${ORDER_TYPES.join(', ')}` });
     }
-    // Phone orders go out with a rider: they need a number to call back and a delivery area.
+    // Phone orders go out with a rider: they need a delivery area.
     if (orderType === 'phone_call') {
-      if (!String(phone || '').trim()) {
-        return res.status(400).json({ error: 'Phone number is required for phone orders' });
-      }
       if (!String(deliveryArea || '').trim()) {
         return res.status(400).json({ error: 'Delivery area is required for phone orders' });
       }
@@ -182,10 +179,10 @@ router.post('/', async (req, res) => {
       orderId,
       timestamp,
       phone: finalPhone,
-      profileName: profileName.trim() || (orderType === 'phone_call' ? 'Phone Customer' : 'Dine-In Customer'),
+      profileName: profileName.trim() || (orderType === 'phone_call' ? 'Phone Customer' : orderType === 'take_away' ? 'TakeAway Customer' : 'Dine-In Customer'),
       items: parsedItems,
       totalAmount: computedTotal,
-      deliveryAddress: orderType === 'phone_call' ? deliveryAddress.trim() : (deliveryAddress.trim() || 'Dine In'),
+      deliveryAddress: orderType === 'dine_in' ? (deliveryAddress.trim() || 'Dine In') : deliveryAddress.trim(),
       deliveryArea: orderType === 'phone_call' ? String(deliveryArea || '').trim() : '',
       deliveryCharge: orderType === 'phone_call' ? (Number(deliveryCharge) || 0) : 0,
       orderType,

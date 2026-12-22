@@ -16,7 +16,7 @@ import {
 import { useStaleData, invalidateCache } from '../hooks/useStaleData';
 import LoadMoreButton from '../components/LoadMoreButton';
 import LoadingBar from '../components/LoadingBar';
-import { TAB_NAMES as tabs, isDineIn, isPhoneCall, matchesTab } from '../../server/shared/orderTabs.js';
+import { TAB_NAMES as tabs, isDineIn, isPhoneCall, isTakeAway, matchesTab } from '../../server/shared/orderTabs.js';
 import { DEFAULT_AREAS } from '../../server/shared/deliveryAreas.js';
 import { usePagedList, usePrefetchInto, useDebouncedValue, localDayRange, buildUrl } from '../hooks/usePagedList';
 
@@ -155,9 +155,9 @@ export default function Orders() {
   const { data: botSettings } = useStaleData('/api/settings/bot');
   const deliveryAreas = botSettings?.deliveryAreas?.length ? botSettings.deliveryAreas : DEFAULT_AREAS;
 
-  // Phone number autocomplete suggestions for On Call orders
+  // Phone number autocomplete suggestions across all order types
   useEffect(() => {
-    if (!isCreateModalOpen || newOrderType !== 'phone_call') {
+    if (!isCreateModalOpen) {
       setPhoneSuggestions([]);
       return;
     }
@@ -184,7 +184,7 @@ export default function Orders() {
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [isCreateModalOpen, newOrderType, phone]);
+  }, [isCreateModalOpen, phone]);
 
   const availableItems = selectedCategory === 'All'
     ? menuList
@@ -275,10 +275,7 @@ export default function Orders() {
       return;
     }
     const onCall = newOrderType === 'phone_call';
-    if (onCall && !phone.trim()) {
-      setFormError('Phone number is required for phone orders.');
-      return;
-    }
+    const takeAway = newOrderType === 'take_away';
     if (onCall && !deliveryArea.trim()) {
       setFormError('Delivery area is required for phone orders.');
       return;
@@ -310,9 +307,9 @@ export default function Orders() {
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
-          profileName: profileName.trim() || (onCall ? 'Phone Customer' : 'Dine-In Customer'),
+          profileName: profileName.trim() || (onCall ? 'Phone Customer' : takeAway ? 'TakeAway Customer' : 'Dine-In Customer'),
           phone: finalPhone,
-          deliveryAddress: onCall ? deliveryAddress.trim() : 'Dine In',
+          deliveryAddress: onCall || takeAway ? deliveryAddress.trim() : 'Dine In',
           deliveryArea: onCall ? deliveryArea.trim() : '',
           deliveryCharge,
           orderType: newOrderType,
@@ -512,6 +509,7 @@ export default function Orders() {
             const items = parseItems(order.items);
             const cfg = statusConfig[(order.status || 'preparing').toLowerCase()] || statusConfig.preparing;
             const dineIn = isDineIn(order);
+            const takeAway = isTakeAway(order);
             const statusLabel = dineIn
               ? ((order.status || 'preparing').toLowerCase() === 'delivered' ? 'Served' : cfg.label)
               : cfg.label;
@@ -537,6 +535,11 @@ export default function Orders() {
                       {isPhoneCall(order) && (
                         <span className="shrink-0 whitespace-nowrap text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-100">
                           On Call
+                        </span>
+                      )}
+                      {takeAway && (
+                        <span className="shrink-0 whitespace-nowrap text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-100">
+                          TakeAway
                         </span>
                       )}
                       <p className="text-sm text-gray-500 truncate">{order.profileName || order.phone}</p>
@@ -578,7 +581,7 @@ export default function Orders() {
                     const itemsCharge = order.subtotal != null
                       ? Number(order.subtotal)
                       : (computedItems > 0 ? computedItems : Math.max(0, (Number(order.totalAmount) || 0) - deliveryCharge));
-                    return (!dineIn || deliveryCharge > 0) ? (
+                    return (!dineIn && !takeAway) || deliveryCharge > 0 ? (
                       <div className="space-y-1 text-xs text-gray-500 pb-1">
                         <div className="flex items-center justify-between">
                           <span>Items</span>
@@ -745,7 +748,7 @@ export default function Orders() {
             <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 sticky top-0 bg-white z-10">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-brand-50 text-brand-500 flex items-center justify-center">
-                  {newOrderType === 'phone_call' ? <Phone size={18} /> : <UtensilsCrossed size={18} />}
+                  {newOrderType === 'phone_call' ? <Phone size={18} /> : newOrderType === 'take_away' ? <ShoppingBag size={18} /> : <UtensilsCrossed size={18} />}
                 </div>
                 <div>
                   <h3 className="font-bold text-lg text-gray-900 leading-tight">
@@ -784,14 +787,15 @@ export default function Orders() {
                         const next = e.target.value;
                         setNewOrderType(next);
                         // Swap the default name only if the user hasn't typed their own.
-                        if (next === 'phone_call' && profileName === 'Dine-In Customer') setProfileName('');
+                        if (next !== 'dine_in' && profileName === 'Dine-In Customer') setProfileName('');
                         if (next === 'dine_in' && !profileName.trim()) setProfileName('Dine-In Customer');
                         setFormError('');
                       }}
                       className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50 appearance-none pr-9"
                     >
                       <option value="dine_in">Dine In</option>
-                      <option value="phone_call">On Call (phone order, delivered)</option>
+                      <option value="phone_call">On Call</option>
+                      <option value="take_away">TakeAway</option>
                     </select>
                     <ChevronDown size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                   </div>
@@ -825,7 +829,7 @@ export default function Orders() {
 
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
-                    {newOrderType === 'phone_call' ? <>Phone <span className="text-red-500">*</span></> : 'Phone (Optional)'}
+                    Phone (Optional)
                   </label>
                   <div className="relative">
                     <input
@@ -835,18 +839,17 @@ export default function Orders() {
                       value={phone}
                       onChange={(e) => {
                         setPhone(formatPhoneNumber(e.target.value));
-                        if (newOrderType === 'phone_call') setShowPhoneSuggestions(true);
+                        setShowPhoneSuggestions(true);
                       }}
                       onFocus={() => {
-                        if (newOrderType === 'phone_call' && phoneSuggestions.length > 0) setShowPhoneSuggestions(true);
+                        if (phoneSuggestions.length > 0) setShowPhoneSuggestions(true);
                       }}
                       onBlur={() => setTimeout(() => setShowPhoneSuggestions(false), 150)}
-                      required={newOrderType === 'phone_call'}
                       placeholder="0300 1234567"
                       autoComplete="off"
                       className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
                     />
-                    {newOrderType === 'phone_call' && showPhoneSuggestions && phoneSuggestions.length > 0 && (
+                    {showPhoneSuggestions && phoneSuggestions.length > 0 && (
                       <ul className="absolute left-0 right-0 top-full mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-20 max-h-48 overflow-y-auto divide-y divide-gray-100">
                         {phoneSuggestions.map((c) => (
                           <li key={c.phone}>
@@ -920,20 +923,22 @@ export default function Orders() {
                         />
                       </div>
                     )}
-
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
-                        Delivery Address (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        value={deliveryAddress}
-                        onChange={(e) => setDeliveryAddress(e.target.value)}
-                        placeholder="House / street (optional)"
-                        className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
-                      />
-                    </div>
                   </>
+                )}
+
+                {(newOrderType === 'phone_call' || newOrderType === 'take_away') && (
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                      Delivery Address (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={deliveryAddress}
+                      onChange={(e) => setDeliveryAddress(e.target.value)}
+                      placeholder="House / street (optional)"
+                      className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
+                    />
+                  </div>
                 )}
 
                 <div className="sm:col-span-2">
@@ -1134,7 +1139,7 @@ export default function Orders() {
                   ) : (
                     <>
                       <Plus size={16} />
-                      <span>{newOrderType === 'phone_call' ? 'Create Phone Order' : 'Create Dine-In Order'}</span>
+                      <span>Create Order</span>
                     </>
                   )}
                 </button>

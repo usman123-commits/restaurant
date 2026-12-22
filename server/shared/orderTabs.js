@@ -15,8 +15,9 @@
 //   'dine_in'    -- eaten at the restaurant (dashboard form); finishes as "Served"
 //   'delivery'   -- WhatsApp bot orders; preparing -> on_the_way -> delivered
 //   'phone_call' -- taken over the phone (dashboard form); same flow as delivery
+//   'take_away'  -- customer pickup at the restaurant (dashboard form)
 // Orders saved before orderType existed fall back to guessing dine-in from text.
-export const ORDER_TYPES = ['dine_in', 'delivery', 'phone_call'];
+export const ORDER_TYPES = ['dine_in', 'delivery', 'phone_call', 'take_away'];
 
 const DINE_IN_MATCHERS = [
   { field: 'deliveryAddress', pattern: 'dine[ -]in' },
@@ -28,6 +29,7 @@ export const ORDER_TABS = [
   { name: 'All',        rule: { all: [] } },
   { name: 'Dine In',    rule: { dineIn: true } },
   { name: 'On Call',    rule: { type: ['phone_call'] } },
+  { name: 'TakeAway',   rule: { type: ['take_away'] } },
   { name: 'Preparing',  rule: { status: ['preparing', ''] }, active: true },
   { name: 'On the Way', rule: { status: ['on_the_way'] },    active: true },
   { name: 'Delivered',  rule: { all: [{ status: ['delivered'] }, { dineIn: false }] } },
@@ -54,6 +56,10 @@ export function guessDineInFromText(order) {
 
 export function isPhoneCall(order) {
   return order?.orderType === 'phone_call';
+}
+
+export function isTakeAway(order) {
+  return order?.orderType === 'take_away';
 }
 
 export function isDineIn(order) {
