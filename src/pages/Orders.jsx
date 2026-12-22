@@ -560,6 +560,28 @@ export default function Orders() {
 
                 {/* Footer info */}
                 <div className="border-t border-gray-100 pt-3 pb-3 space-y-1.5">
+                  {(() => {
+                    const deliveryCharge = Number(order.deliveryCharge) || 0;
+                    const computedItems = items.reduce(
+                      (s, it) => s + (Number(it?.price) || 0) * (Number(it?.quantity || it?.qty) || 1),
+                      0
+                    );
+                    const itemsCharge = order.subtotal != null
+                      ? Number(order.subtotal)
+                      : (computedItems > 0 ? computedItems : Math.max(0, (Number(order.totalAmount) || 0) - deliveryCharge));
+                    return (!dineIn || deliveryCharge > 0) ? (
+                      <div className="space-y-1 text-xs text-gray-500 pb-1">
+                        <div className="flex items-center justify-between">
+                          <span>Items</span>
+                          <span>Rs. {fmt(itemsCharge)}</span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span>Delivery{order.deliveryArea ? ` (${order.deliveryArea})` : ''}</span>
+                          <span>Rs. {fmt(deliveryCharge)}</span>
+                        </div>
+                      </div>
+                    ) : null;
+                  })()}
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-semibold text-gray-900">
                       Total: Rs. {fmt(order.totalAmount)}
