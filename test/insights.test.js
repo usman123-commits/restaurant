@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { orderKind, moneySeries, spendSeries, spendsByCategory, areaStats, customerStats, liveBoard, totalRevenue } from '../server/shared/insights.js';
+import { orderKind, moneySeries, spendSeries, spendsByCategory, areaStats, customerStats, liveBoard, totalRevenue, paymentStats } from '../server/shared/insights.js';
+import { matchesTab } from '../server/shared/orderTabs.js';
 
 const at = (s) => new Date(s);
 const o = (extra) => ({ status: 'delivered', totalAmount: 1000, timestamp: at('2026-10-10T15:00:00Z'), ...extra });
@@ -113,4 +114,28 @@ test('totalRevenue: sums all non-cancelled orders regardless of date', () => {
     ]),
     2300,
   );
+});
+
+test('paymentStats: online vs offline split, pending payments, and method breakdown', () => {
+  const stats = paymentStats([
+    o({ paymentMethod: 'Easypaisa', totalAmount: 1500 }),
+    o({ paymentMethod: 'JazzCash', totalAmount: 2000 }),
+    o({ paymentMethod: 'By Hand', totalAmount: 1000 }),
+    o({ totalAmount: 500 }), // missing paymentMethod defaults to By Hand (offline)
+    o({ paymentMethod: 'Pending', totalAmount: 3000 }),
+    o({ paymentMethod: 'Pending', status: 'cancelled', totalAmount: 9999 }), // cancelled ignored
+  ]);
+  assert.equal(stats.totalOrders, 5);
+  assert.equal(stats.paidCount, 4);
+  assert.deepEqual(stats.online, { count: 2, pct: 50, amount: 3500 });
+  assert.deepEqual(stats.offline, { count: 2, pct: 50, amount: 1500 });
+  assert.deepEqual(stats.pending, { count: 1, pct: 20, amount: 3000 });
+  assert.equal(stats.methods.find((m) => m.method === 'Easypaisa').pct, 20);
+  assert.equal(stats.methods.find((m) => m.method === 'By Hand').count, 2);
+});
+
+test('Pending Payment tab matches non-cancelled pending payment orders', () => {
+  assert.equal(matchesTab(o({ paymentMethod: 'Pending' }), 'Pending Payment'), true);
+  assert.equal(matchesTab(o({ paymentMethod: 'Pending', status: 'cancelled' }), 'Pending Payment'), false);
+  assert.equal(matchesTab(o({ paymentMethod: 'By Hand' }), 'Pending Payment'), false);
 });

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { Order, Conversation } from '../models.js';
 import { ORDER_TABS, ORDER_TYPES, getTab, tabMongoFilter } from '../shared/orderTabs.js';
+import { normalizePaymentMethod } from '../shared/paymentMethods.js';
 import { clampLimit, parseCursor, fetchPage, timeRange, searchFilter, escapeRegex, and } from '../lib/paging.js';
 
 const router = Router();
@@ -132,6 +133,7 @@ router.post('/', async (req, res) => {
       deliveryAddress = 'Dine In',
       deliveryArea = '',
       deliveryCharge = 0,
+      paymentMethod = 'By Hand',
       notes = '',
       status = 'preparing',
       orderType = 'dine_in', // this endpoint backs the dashboard's New Order form
@@ -185,6 +187,7 @@ router.post('/', async (req, res) => {
       deliveryAddress: orderType === 'dine_in' ? (deliveryAddress.trim() || 'Dine In') : deliveryAddress.trim(),
       deliveryArea: orderType === 'phone_call' ? String(deliveryArea || '').trim() : '',
       deliveryCharge: orderType === 'phone_call' ? (Number(deliveryCharge) || 0) : 0,
+      paymentMethod: normalizePaymentMethod(paymentMethod),
       orderType,
       status: status.toLowerCase() || 'preparing',
       statusHistory: [{ status: status.toLowerCase() || 'preparing', at: timestamp, by: 'dashboard' }],
@@ -276,6 +279,7 @@ router.put('/:orderId', async (req, res) => {
       deliveryAddress = '',
       deliveryArea = '',
       deliveryCharge = 0,
+      paymentMethod = order.paymentMethod || 'By Hand',
       notes = '',
       status,
       orderType = order.orderType || 'dine_in',
@@ -320,6 +324,7 @@ router.put('/:orderId', async (req, res) => {
     order.deliveryAddress = orderType === 'dine_in' ? (String(deliveryAddress || '').trim() || 'Dine In') : String(deliveryAddress || '').trim();
     order.deliveryArea = orderType === 'phone_call' ? String(deliveryArea || '').trim() : '';
     order.deliveryCharge = orderType === 'phone_call' ? (Number(deliveryCharge) || 0) : 0;
+    order.paymentMethod = normalizePaymentMethod(paymentMethod);
     order.notes = String(notes || '').trim();
 
     if (status) {

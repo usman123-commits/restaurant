@@ -4,7 +4,7 @@ import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine,
 } from 'recharts';
 import {
-  Wallet, Scale, Users, Repeat, MapPin, MessageSquare, ArrowRight, ArrowUpRight, ArrowDownRight, Info, X, Receipt,
+  Wallet, Scale, Users, Repeat, MapPin, MessageSquare, ArrowRight, ArrowUpRight, ArrowDownRight, Info, X, Receipt, CreditCard, Clock,
 } from 'lucide-react';
 import { useStaleData } from '../hooks/useStaleData';
 
@@ -387,12 +387,13 @@ export function DemoBanner({ demo }) {
   );
 }
 
-// all-time spends & revenue - spends, plus customers for the chosen period
+// all-time spends, revenue - spends & payment stats, plus customers for the chosen period
 export function PeriodTiles({ data }) {
   const all = data.totals ?? data.money.totals;
   const spendsCount = data.totals?.spendsCount ?? data.spendCategories.reduce((s, x) => s + x.count, 0);
   const c = data.customers;
   const newPct = c.total ? (c.new / c.total) * 100 : 0;
+  const p = data.payments;
   return (
     <>
       <Tile label="Total spends" value={rs(all.spends)} icon={Wallet} tone="red"
@@ -411,6 +412,48 @@ export function PeriodTiles({ data }) {
       </Tile>
       <Tile label="Returning customers" value={c.total ? `${Math.round((c.returning / c.total) * 100)}%` : '—'} icon={Repeat} tone="blue"
         foot={c.total ? `${fmt(c.returning)} of ${fmt(c.total)} came back` : 'No customer orders yet'} />
+      {p && (
+        <>
+          <div className="relative group">
+            <Tile
+              label="Online vs Offline"
+              value={p.paidCount ? `${p.online.pct}% / ${p.offline.pct}%` : '—'}
+              icon={CreditCard}
+              tone="blue"
+              foot={p.paidCount ? `${p.online.pct}% (${fmt(p.online.count)}) online · ${p.offline.pct}% (${fmt(p.offline.count)}) offline` : 'No paid orders yet'}
+            >
+              {p.paidCount > 0 && (
+                <div className="mt-3 flex h-1.5 rounded-full overflow-hidden bg-gray-100">
+                  <div className="bg-blue-500" style={{ width: `${p.online.pct}%` }} />
+                  <div className="bg-emerald-500 border-l-2 border-white" style={{ width: `${p.offline.pct}%` }} />
+                </div>
+              )}
+            </Tile>
+            {/* Hover breakdown of all payment methods */}
+            <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute left-0 right-0 top-full mt-2 z-30 bg-gray-900 text-white rounded-xl p-3.5 shadow-xl text-xs space-y-1.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400 mb-1">
+                Payment Methods ({fmt(p.totalOrders)} orders)
+              </p>
+              {p.methods.map((m) => (
+                <div key={m.method} className="flex items-center justify-between gap-3">
+                  <span className="text-gray-200">{m.method}</span>
+                  <span className="font-semibold tabular-nums">
+                    {m.pct}% <span className="text-gray-400">({fmt(m.count)})</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+          <Tile
+            label="Pending Payment"
+            value={rs(p.pending.amount)}
+            icon={Clock}
+            tone={p.pending.count > 0 ? 'red' : 'green'}
+            valueClass={p.pending.count > 0 ? 'text-red-600' : 'text-gray-900'}
+            foot={p.pending.count > 0 ? `${fmt(p.pending.count)} unpaid order${p.pending.count === 1 ? '' : 's'}` : 'All payments settled'}
+          />
+        </>
+      )}
     </>
   );
 }

@@ -21,6 +21,7 @@ import LoadMoreButton from '../components/LoadMoreButton';
 import LoadingBar from '../components/LoadingBar';
 import { TAB_NAMES as tabs, isDineIn, isPhoneCall, isTakeAway, matchesTab } from '../../server/shared/orderTabs.js';
 import { DEFAULT_AREAS } from '../../server/shared/deliveryAreas.js';
+import { PAYMENT_METHODS } from '../../server/shared/paymentMethods.js';
 import { usePagedList, usePrefetchInto, useDebouncedValue, localDayRange, buildUrl } from '../hooks/usePagedList';
 
 import { OrdersSkeleton } from '../components/Skeleton';
@@ -124,6 +125,7 @@ export default function Orders() {
   const [deliveryArea, setDeliveryArea] = useState('');
   const [customDeliveryCharge, setCustomDeliveryCharge] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('By Hand');
   const [phoneSuggestions, setPhoneSuggestions] = useState([]);
   const [showPhoneSuggestions, setShowPhoneSuggestions] = useState(false);
   const [notes, setNotes] = useState('');
@@ -378,6 +380,7 @@ export default function Orders() {
         ? ''
         : (order.deliveryAddress || '')
     );
+    setPaymentMethod(order.paymentMethod || 'By Hand');
     setNotes(order.notes || '');
     setOrderItems(
       parseItems(order.items).map((it) => ({
@@ -424,6 +427,7 @@ export default function Orders() {
         const deletedId = orderToDelete.orderId;
         mutateItems((list) => list.filter((o) => o.orderId !== deletedId));
         invalidateCache('/api/analytics');
+        ['/api/insights?days=7', '/api/insights?days=30', '/api/insights?days=90'].forEach(invalidateCache);
         revalidate();
         setOrderToDelete(null);
         setDeletePassword('');
@@ -491,6 +495,7 @@ export default function Orders() {
           deliveryAddress: onCall || takeAway ? deliveryAddress.trim() : 'Dine In',
           deliveryArea: onCall ? deliveryArea.trim() : '',
           deliveryCharge,
+          paymentMethod,
           orderType: newOrderType,
           timestamp,
           items: orderItems,
@@ -509,6 +514,7 @@ export default function Orders() {
           mutateItems((list) => list.map((o) => (o.orderId === savedOrder.orderId ? savedOrder : o)));
         }
         invalidateCache('/api/analytics');
+        ['/api/insights?days=7', '/api/insights?days=30', '/api/insights?days=90'].forEach(invalidateCache);
         await revalidate();
         setIsCreateModalOpen(false);
         setEditingOrder(null);
@@ -520,6 +526,7 @@ export default function Orders() {
         setDeliveryArea('');
         setCustomDeliveryCharge('');
         setDeliveryAddress('');
+        setPaymentMethod('By Hand');
         setPhoneSuggestions([]);
         setShowPhoneSuggestions(false);
         setProfileName('Dine-In Customer');
@@ -585,6 +592,7 @@ export default function Orders() {
               setDeliveryArea('');
               setCustomDeliveryCharge('');
               setDeliveryAddress('');
+              setPaymentMethod('By Hand');
               setPhoneSuggestions([]);
               setShowPhoneSuggestions(false);
               setProfileName('Dine-In Customer');
@@ -801,6 +809,17 @@ export default function Orders() {
                   <p className="text-xs text-gray-400 flex items-center gap-1">
                     <Phone size={12} />
                     <span>{order.phone && order.phone !== '' ? order.phone : 'not_provided'}</span>
+                    {order.paymentMethod && (
+                      <span
+                        className={`ml-auto px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                          order.paymentMethod.toLowerCase() === 'pending'
+                            ? 'bg-red-50 text-red-600 border border-red-100'
+                            : 'bg-gray-100 text-gray-600'
+                        }`}
+                      >
+                        {order.paymentMethod}
+                      </span>
+                    )}
                   </p>
 
                   {/* Location MapPin - only for delivery orders */}
@@ -1172,6 +1191,26 @@ export default function Orders() {
                     />
                   </div>
                 )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                    Payment Method
+                  </label>
+                  <div className="relative">
+                    <select
+                      value={paymentMethod}
+                      onChange={(e) => setPaymentMethod(e.target.value)}
+                      className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50 appearance-none pr-9"
+                    >
+                      {PAYMENT_METHODS.map((method) => (
+                        <option key={method} value={method}>
+                          {method}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                  </div>
+                </div>
 
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">

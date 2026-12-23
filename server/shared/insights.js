@@ -1,6 +1,7 @@
 // Insights page + live board: pure functions over orders / spends (no database, no browser).
 // Tested in test/insights.test.js. Times are bucketed in the restaurant's time zone.
 import { isDineIn } from './orderTabs.js';
+import { PAYMENT_METHODS, ONLINE_PAYMENT_METHODS, normalizePaymentMethod } from './paymentMethods.js';
 
 export const TZ = 'Asia/Karachi';
 const DAY = 24 * 60 * 60 * 1000;
@@ -23,6 +24,59 @@ export function totalRevenue(orders) {
     if (counts(o)) sum += amount(o);
   }
   return sum;
+}
+
+// Payment breakdown across all non-cancelled orders:
+// online (Easypaisa/JazzCash/Bank Transfer/NayaPay/SadaPay) vs offline (By Hand/Others),
+// plus Pending (unpaid) and per-method counts & percentages.
+export function paymentStats(orders) {
+  const map = new Map(PAYMENT_METHODS.map((m) => [m, { method: m, count: 0, amount: 0 }]));
+  let totalOrders = 0;
+  let onlineCount = 0;
+  let onlineAmount = 0;
+  let offlineCount = 0;
+  let offlineAmount = 0;
+  let pendingCount = 0;
+  let pendingAmount = 0;
+
+  for (const o of orders) {
+    if (!counts(o)) continue;
+    const method = normalizePaymentMethod(o.paymentMethod);
+    const amt = amount(o);
+    totalOrders += 1;
+    const row = map.get(method);
+    if (row) {
+      row.count += 1;
+      row.amount += amt;
+    }
+    if (method === 'Pending') {
+      pendingCount += 1;
+      pendingAmount += amt;
+    } else if (ONLINE_PAYMENT_METHODS.has(method)) {
+      onlineCount += 1;
+      onlineAmount += amt;
+    } else {
+      offlineCount += 1;
+      offlineAmount += amt;
+    }
+  }
+
+  const paidCount = onlineCount + offlineCount;
+  const onlinePct = paidCount ? Math.round((onlineCount / paidCount) * 100) : 0;
+  const offlinePct = paidCount ? 100 - onlinePct : 0;
+  const methods = [...map.values()].map((r) => ({
+    ...r,
+    pct: totalOrders ? Math.round((r.count / totalOrders) * 100) : 0,
+  }));
+
+  return {
+    totalOrders,
+    paidCount,
+    online: { count: onlineCount, pct: onlinePct, amount: onlineAmount },
+    offline: { count: offlineCount, pct: offlinePct, amount: offlineAmount },
+    pending: { count: pendingCount, pct: totalOrders ? Math.round((pendingCount / totalOrders) * 100) : 0, amount: pendingAmount },
+    methods,
+  };
 }
 
 // "2026-10-18" in the restaurant's time zone

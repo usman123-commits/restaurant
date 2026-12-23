@@ -149,7 +149,7 @@ export default function Dashboard() {
           foot={conversionRate != null ? `Conversion: ${(conversionRate * 100).toFixed(1)}%` : undefined} />
         {ins.data
           ? <PeriodTiles data={ins.data} />
-          : [0, 1, 2, 3].map((i) => <TileSkeleton key={i} />)}
+          : [0, 1, 2, 3, 4, 5].map((i) => <TileSkeleton key={i} />)}
       </div>
 
       {/* Revenue Chart Card (Full Width) */}

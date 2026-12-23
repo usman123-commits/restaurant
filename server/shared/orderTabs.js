@@ -34,8 +34,9 @@ export const ORDER_TABS = [
   { name: 'On the Way', rule: { status: ['on_the_way'] },    active: true },
   { name: 'Delivered',  rule: { all: [{ status: ['delivered'] }, { dineIn: false }] } },
   // "Served" is not stored: it's a dine-in order whose status is 'delivered'.
-  { name: 'Served',     rule: { any: [{ status: ['served'] }, { all: [{ status: ['delivered'] }, { dineIn: true }] }] } },
-  { name: 'Cancelled',  rule: { status: ['cancelled'] } },
+  { name: 'Served',          rule: { any: [{ status: ['served'] }, { all: [{ status: ['delivered'] }, { dineIn: true }] }] } },
+  { name: 'Pending Payment', rule: { payment: 'Pending' } },
+  { name: 'Cancelled',       rule: { status: ['cancelled'] } },
 ];
 
 export const TAB_NAMES = ORDER_TABS.map((t) => t.name);
@@ -78,6 +79,7 @@ function matchRule(order, rule) {
   if (rule.status) return rule.status.includes(normStatus(order));
   if ('dineIn' in rule) return isDineIn(order) === rule.dineIn;
   if (rule.type) return rule.type.includes(order?.orderType);
+  if (rule.payment) return String(order?.paymentMethod || '').trim().toLowerCase() === rule.payment.toLowerCase() && normStatus(order) !== 'cancelled';
   throw new Error(`Unknown order tab rule: ${JSON.stringify(rule)}`);
 }
 
@@ -114,6 +116,7 @@ function ruleToMongo(rule) {
   }
   if ('dineIn' in rule) return rule.dineIn ? DINE_IN_MONGO : NOT_DINE_IN_MONGO;
   if (rule.type) return { orderType: { $in: rule.type } };
+  if (rule.payment) return { paymentMethod: new RegExp(`^${rule.payment}$`, 'i'), status: { $ne: 'cancelled' } };
   throw new Error(`Unknown order tab rule: ${JSON.stringify(rule)}`);
 }
 
