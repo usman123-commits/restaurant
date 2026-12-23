@@ -82,3 +82,35 @@
     .skeleton { animation: none; }
   }
 }
+
+/* 80mm thermal POS receipt printing (Windows Chrome --kiosk-printing) */
+@page {
+  size: 80mm auto;
+  margin: 0;
+}
+
+@media print {
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    width: 80mm !important;
+  }
+
+  #root {
+    display: none !important;
+  }
+
+  .print-receipt {
+    display: block !important;
+    width: 80mm;
+    margin: 0;
+    padding: 3mm 4mm;
+    background: #ffffff;
+    color: #000000;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.35;
+  }
+}

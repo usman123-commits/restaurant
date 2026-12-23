@@ -12,6 +12,7 @@ import {
   UtensilsCrossed,
   Loader2,
   Calendar,
+  Printer,
 } from 'lucide-react';
 import { useStaleData, invalidateCache } from '../hooks/useStaleData';
 import LoadMoreButton from '../components/LoadMoreButton';
@@ -21,6 +22,7 @@ import { DEFAULT_AREAS } from '../../server/shared/deliveryAreas.js';
 import { usePagedList, usePrefetchInto, useDebouncedValue, localDayRange, buildUrl } from '../hooks/usePagedList';
 
 import { OrdersSkeleton } from '../components/Skeleton';
+import OrderReceipt from '../components/OrderReceipt';
 function timeAgo(dateStr) {
   if (!dateStr) return '';
   const diff = Date.now() - new Date(dateStr).getTime();
@@ -94,6 +96,10 @@ export default function Orders() {
   const [activeTab, setActiveTab] = useState('All');
   const [selectedDate, setSelectedDate] = useState('');
   const [updatingId, setUpdatingId] = useState(null);
+  const [receiptOrder, setReceiptOrder] = useState(null);
+  const [isPrinting, setIsPrinting] = useState(false);
+  const [printError, setPrintError] = useState('');
+  const [printOnCreate, setPrintOnCreate] = useState(false);
   const [search, setSearch] = useState('');
 
   // Modal State for Manual Dine-In Order
@@ -212,6 +218,62 @@ export default function Orders() {
     }
   }, [revalidate, mutateItems]);
 
+  useEffect(() => {
+    if (!printError) return;
+    const t = setTimeout(() => setPrintError(''), 4000);
+    return () => clearTimeout(t);
+  }, [printError]);
+
+  const handlePrintOrder = useCallback((order) => {
+    if (isPrinting) return;
+    if (!order || !order.orderId) {
+      setPrintError('Cannot print: order details are missing.');
+      return;
+    }
+    if (typeof window === 'undefined' || typeof window.print !== 'function') {
+      setPrintError('Printing is not supported in this browser.');
+      return;
+    }
+    setPrintError('');
+    setIsPrinting(true);
+    setReceiptOrder(order);
+  }, [isPrinting]);
+
+  useEffect(() => {
+    if (!receiptOrder) return;
+
+    let cleanedUp = false;
+    let fallbackTimer = null;
+
+    const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      window.removeEventListener('afterprint', cleanup);
+      setIsPrinting(false);
+      setReceiptOrder(null);
+    };
+
+    window.addEventListener('afterprint', cleanup);
+    // Safety fallback in case afterprint does not fire under --kiosk-printing
+    fallbackTimer = setTimeout(cleanup, 2500);
+
+    const frame = requestAnimationFrame(() => {
+      try {
+        window.print();
+      } catch (err) {
+        setPrintError(err?.message || 'Failed to trigger browser print.');
+        cleanup();
+      }
+    });
+
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('afterprint', cleanup);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+    };
+  }, [receiptOrder]);
+
   // Handle adding an item from menu to current order
   const handleAddItemToOrder = () => {
     if (!selectedItemName) {
@@ -323,9 +385,12 @@ export default function Orders() {
 
       const data = await res.json();
       if (res.ok && data.success) {
+        const shouldPrint = printOnCreate;
+        const createdOrder = data.order;
         invalidateCache('/api/analytics');
         await revalidate();
         setIsCreateModalOpen(false);
+        setPrintOnCreate(false);
         // Reset form
         setNewOrderType('dine_in');
         setOrderDate(getTodayStr());
@@ -340,6 +405,9 @@ export default function Orders() {
         setOrderItems([]);
         setSelectedItemName('');
         setItemQty(1);
+        if (shouldPrint && createdOrder) {
+          handlePrintOrder(createdOrder);
+        }
       } else {
         setFormError(data.error || 'Failed to create order');
       }
@@ -631,19 +699,59 @@ export default function Orders() {
                   )}
                 </div>
 
-                {/* Status update */}
-                {/* mt-auto pins the status control to the card bottom, so it lines up across a row */}
-                <div className="mt-auto pt-3 border-t border-gray-100">
-                  {(() => {
-                    const currentStatus = (order.status || 'preparing').toLowerCase();
-                    const isFinal = currentStatus === 'delivered' || currentStatus === 'cancelled';
+                {/* Status update & Print */}
+                {/* mt-auto pins the controls to the card bottom, so they line up across a row */}
+                <div className="mt-auto pt-3 border-t border-gray-100 flex items-center gap-2">
+                  <div className="flex-1 min-w-0">
+                    {(() => {
+                      const currentStatus = (order.status || 'preparing').toLowerCase();
+                      const isFinal = currentStatus === 'delivered' || currentStatus === 'cancelled';
 
-                    if (dineIn) {
-                      // Dine-In status dropdown: No "On the Way" state
+                      if (dineIn) {
+                        // Dine-In status dropdown: No "On the Way" state
+                        return (
+                          <div
+                            className="relative"
+                            title={isFinal ? 'Order is completed and cannot be changed' : 'Update Dine-In order status'}
+                          >
+                            <select
+                              value={currentStatus}
+                              onChange={(e) => updateStatus(order.orderId, e.target.value)}
+                              disabled={isFinal || updatingId === order.orderId}
+                              className="w-full appearance-none bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-brand-500 transition-colors disabled:opacity-60"
+                            >
+                              <option
+                                value="preparing"
+                                disabled={currentStatus !== 'preparing'}
+                                className={currentStatus !== 'preparing' ? 'text-gray-400' : 'text-gray-900'}
+                              >
+                                Preparing {currentStatus !== 'preparing' ? '(Cannot revert)' : ''}
+                              </option>
+                              <option
+                                value="delivered"
+                                disabled={currentStatus === 'cancelled'}
+                                className={currentStatus === 'cancelled' ? 'text-gray-400' : 'text-gray-900'}
+                              >
+                                Served {currentStatus === 'cancelled' ? '(Order cancelled)' : ''}
+                              </option>
+                              <option
+                                value="cancelled"
+                                disabled={currentStatus !== 'preparing' && currentStatus !== 'cancelled'}
+                                className={currentStatus !== 'preparing' && currentStatus !== 'cancelled' ? 'text-gray-400' : 'text-gray-900'}
+                              >
+                                Cancelled {currentStatus !== 'preparing' && currentStatus !== 'cancelled' ? '(Only during preparing)' : ''}
+                              </option>
+                            </select>
+                            <ChevronDown size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                          </div>
+                        );
+                      }
+
+                      // Standard Delivery status dropdown
                       return (
                         <div
                           className="relative"
-                          title={isFinal ? 'Order is completed and cannot be changed' : 'Update Dine-In order status'}
+                          title={isFinal ? 'Order is in a final state and cannot be changed' : 'Change order status'}
                         >
                           <select
                             value={currentStatus}
@@ -659,11 +767,18 @@ export default function Orders() {
                               Preparing {currentStatus !== 'preparing' ? '(Cannot revert)' : ''}
                             </option>
                             <option
+                              value="on_the_way"
+                              disabled={currentStatus === 'delivered' || currentStatus === 'cancelled'}
+                              className={currentStatus === 'delivered' || currentStatus === 'cancelled' ? 'text-gray-400' : 'text-gray-900'}
+                            >
+                              On the Way {currentStatus === 'delivered' || currentStatus === 'cancelled' ? '(Cannot revert)' : ''}
+                            </option>
+                            <option
                               value="delivered"
                               disabled={currentStatus === 'cancelled'}
                               className={currentStatus === 'cancelled' ? 'text-gray-400' : 'text-gray-900'}
                             >
-                              Served {currentStatus === 'cancelled' ? '(Order cancelled)' : ''}
+                              Delivered {currentStatus === 'cancelled' ? '(Order cancelled)' : ''}
                             </option>
                             <option
                               value="cancelled"
@@ -676,53 +791,24 @@ export default function Orders() {
                           <ChevronDown size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                         </div>
                       );
-                    }
+                    })()}
+                  </div>
 
-                    // Standard Delivery status dropdown
-                    return (
-                      <div
-                        className="relative"
-                        title={isFinal ? 'Order is in a final state and cannot be changed' : 'Change order status'}
-                      >
-                        <select
-                          value={currentStatus}
-                          onChange={(e) => updateStatus(order.orderId, e.target.value)}
-                          disabled={isFinal || updatingId === order.orderId}
-                          className="w-full appearance-none bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-brand-500 transition-colors disabled:opacity-60"
-                        >
-                          <option
-                            value="preparing"
-                            disabled={currentStatus !== 'preparing'}
-                            className={currentStatus !== 'preparing' ? 'text-gray-400' : 'text-gray-900'}
-                          >
-                            Preparing {currentStatus !== 'preparing' ? '(Cannot revert)' : ''}
-                          </option>
-                          <option
-                            value="on_the_way"
-                            disabled={currentStatus === 'delivered' || currentStatus === 'cancelled'}
-                            className={currentStatus === 'delivered' || currentStatus === 'cancelled' ? 'text-gray-400' : 'text-gray-900'}
-                          >
-                            On the Way {currentStatus === 'delivered' || currentStatus === 'cancelled' ? '(Cannot revert)' : ''}
-                          </option>
-                          <option
-                            value="delivered"
-                            disabled={currentStatus === 'cancelled'}
-                            className={currentStatus === 'cancelled' ? 'text-gray-400' : 'text-gray-900'}
-                          >
-                            Delivered {currentStatus === 'cancelled' ? '(Order cancelled)' : ''}
-                          </option>
-                          <option
-                            value="cancelled"
-                            disabled={currentStatus !== 'preparing' && currentStatus !== 'cancelled'}
-                            className={currentStatus !== 'preparing' && currentStatus !== 'cancelled' ? 'text-gray-400' : 'text-gray-900'}
-                          >
-                            Cancelled {currentStatus !== 'preparing' && currentStatus !== 'cancelled' ? '(Only during preparing)' : ''}
-                          </option>
-                        </select>
-                        <ChevronDown size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-                      </div>
-                    );
-                  })()}
+                  <button
+                    type="button"
+                    onClick={() => handlePrintOrder(order)}
+                    disabled={isPrinting}
+                    title="Print receipt"
+                    aria-label={`Print receipt for order ${order.orderId}`}
+                    className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 text-sm font-medium transition-colors disabled:opacity-60"
+                  >
+                    {isPrinting && receiptOrder?.orderId === order.orderId ? (
+                      <Loader2 size={16} className="animate-spin" />
+                    ) : (
+                      <Printer size={16} />
+                    )}
+                    <span>Print</span>
+                  </button>
                 </div>
               </div>
             );
@@ -1128,13 +1214,14 @@ export default function Orders() {
                 </button>
                 <button
                   type="submit"
+                  onClick={() => setPrintOnCreate(false)}
                   disabled={submitting || orderItems.length === 0}
-                  className="flex items-center gap-2 px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50"
+                  className="flex items-center gap-2 px-4 py-2.5 border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50"
                 >
-                  {submitting ? (
+                  {submitting && !printOnCreate ? (
                     <>
                       <Loader2 size={16} className="animate-spin-slow" />
-                      <span>Creating Order...</span>
+                      <span>Creating...</span>
                     </>
                   ) : (
                     <>
@@ -1143,11 +1230,40 @@ export default function Orders() {
                     </>
                   )}
                 </button>
+                <button
+                  type="submit"
+                  onClick={() => setPrintOnCreate(true)}
+                  disabled={submitting || isPrinting || orderItems.length === 0}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50"
+                >
+                  {submitting && printOnCreate ? (
+                    <>
+                      <Loader2 size={16} className="animate-spin-slow" />
+                      <span>Creating...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Printer size={16} />
+                      <span>Create &amp; Print</span>
+                    </>
+                  )}
+                </button>
               </div>
             </form>
           </div>
         </div>
       )}
+
+      {printError && (
+        <div
+          role="alert"
+          className="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-medium border bg-red-50 text-red-800 border-red-200 animate-fade-in"
+        >
+          {printError}
+        </div>
+      )}
+
+      <OrderReceipt order={receiptOrder} />
     </div>
   );
 }
