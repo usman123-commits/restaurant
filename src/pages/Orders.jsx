@@ -13,6 +13,8 @@ import {
   Loader2,
   Calendar,
   Printer,
+  Pencil,
+  Lock,
 } from 'lucide-react';
 import { useStaleData, invalidateCache } from '../hooks/useStaleData';
 import LoadMoreButton from '../components/LoadMoreButton';
@@ -54,6 +56,16 @@ function parseItems(items) {
 
 function getTodayStr() {
   const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function toLocalDateStr(val) {
+  if (!val) return getTodayStr();
+  const d = new Date(val);
+  if (isNaN(d)) return getTodayStr();
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -121,6 +133,15 @@ export default function Orders() {
   const [itemQty, setItemQty] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+
+  // 2-step Update & Delete state (requires login password)
+  const [editingOrder, setEditingOrder] = useState(null);
+  const [editStatus, setEditStatus] = useState('preparing');
+  const [editPassword, setEditPassword] = useState('');
+  const [orderToDelete, setOrderToDelete] = useState(null);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
   // Every filter is part of the URL: the server filters/paginates, and each
   // filter combination gets its own stale-while-revalidate cache entry.
@@ -330,6 +351,92 @@ export default function Orders() {
   const itemsSubtotal = orderItems.reduce((sum, it) => sum + (it.price * it.qty), 0);
   const orderTotal = itemsSubtotal + deliveryCharge;
 
+  const openEditModal = (order) => {
+    const type = isDineIn(order)
+      ? 'dine_in'
+      : isTakeAway(order)
+        ? 'take_away'
+        : isPhoneCall(order)
+          ? 'phone_call'
+          : (order.orderType || 'phone_call');
+    const area = order.deliveryArea || '';
+    const isPresetOrNoDc = !area || area === 'No DC' || deliveryAreas.some((a) => a.name === area);
+
+    setEditingOrder(order);
+    setNewOrderType(type === 'delivery' ? 'phone_call' : type);
+    setOrderDate(toLocalDateStr(order.timestamp));
+    setProfileName(order.profileName || '');
+    setPhone(order.phone && order.phone !== 'not_provided' ? formatPhoneNumber(order.phone) : '');
+    setDeliveryArea(area ? (isPresetOrNoDc ? area : 'Others') : '');
+    setCustomDeliveryCharge(
+      area === 'Others' || (!isPresetOrNoDc && area)
+        ? String(Number(order.deliveryCharge) || 0)
+        : ''
+    );
+    setDeliveryAddress(
+      type === 'dine_in' && String(order.deliveryAddress || '').toLowerCase() === 'dine in'
+        ? ''
+        : (order.deliveryAddress || '')
+    );
+    setNotes(order.notes || '');
+    setOrderItems(
+      parseItems(order.items).map((it) => ({
+        name: it.name || it.item || '',
+        price: Number(it.price) || 0,
+        qty: Number(it.quantity || it.qty) || 1,
+      }))
+    );
+    setEditStatus((order.status || 'preparing').toLowerCase());
+    setEditPassword('');
+    setSelectedItemName('');
+    setItemQty(1);
+    setPhoneSuggestions([]);
+    setShowPhoneSuggestions(false);
+    setFormError('');
+    setIsCreateModalOpen(true);
+  };
+
+  const openDeleteModal = (order) => {
+    setOrderToDelete(order);
+    setDeletePassword('');
+    setDeleteError('');
+  };
+
+  const handleConfirmDeleteOrder = async (e) => {
+    e.preventDefault();
+    if (!orderToDelete) return;
+    if (!deletePassword) {
+      setDeleteError('Please enter your login password.');
+      return;
+    }
+
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderToDelete.orderId)}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ password: deletePassword }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        const deletedId = orderToDelete.orderId;
+        mutateItems((list) => list.filter((o) => o.orderId !== deletedId));
+        invalidateCache('/api/analytics');
+        revalidate();
+        setOrderToDelete(null);
+        setDeletePassword('');
+      } else {
+        setDeleteError(data.error || 'Failed to delete order.');
+      }
+    } catch {
+      setDeleteError('Network error. Please try again.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const handleCreateOrder = async (e) => {
     e.preventDefault();
     if (orderItems.length === 0) {
@@ -340,6 +447,10 @@ export default function Orders() {
     const takeAway = newOrderType === 'take_away';
     if (onCall && !deliveryArea.trim()) {
       setFormError('Delivery area is required for phone orders.');
+      return;
+    }
+    if (editingOrder && !editPassword) {
+      setFormError('Please enter your login password to update this order.');
       return;
     }
 
@@ -353,19 +464,25 @@ export default function Orders() {
       if (orderDate) {
         const [y, m, d] = orderDate.split('-').map(Number);
         if (y && m && d) {
+          const baseDate = editingOrder?.timestamp ? new Date(editingOrder.timestamp) : now;
+          const timeSource = !isNaN(baseDate) ? baseDate : now;
           timestamp = new Date(
             y,
             m - 1,
             d,
-            now.getHours(),
-            now.getMinutes(),
-            now.getSeconds(),
-            now.getMilliseconds()
+            timeSource.getHours(),
+            timeSource.getMinutes(),
+            timeSource.getSeconds(),
+            timeSource.getMilliseconds()
           ).toISOString();
         }
       }
-      const res = await fetch('/api/orders', {
-        method: 'POST',
+      const isEditing = Boolean(editingOrder);
+      const url = isEditing
+        ? `/api/orders/${encodeURIComponent(editingOrder.orderId)}`
+        : '/api/orders';
+      const res = await fetch(url, {
+        method: isEditing ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
@@ -379,17 +496,23 @@ export default function Orders() {
           items: orderItems,
           totalAmount: orderTotal,
           notes: notes.trim(),
-          status: 'preparing',
+          status: isEditing ? editStatus : 'preparing',
+          ...(isEditing ? { password: editPassword } : {}),
         }),
       });
 
       const data = await res.json();
       if (res.ok && data.success) {
-        const shouldPrint = printOnCreate;
-        const createdOrder = data.order;
+        const shouldPrint = !isEditing && printOnCreate;
+        const savedOrder = data.order;
+        if (isEditing && savedOrder) {
+          mutateItems((list) => list.map((o) => (o.orderId === savedOrder.orderId ? savedOrder : o)));
+        }
         invalidateCache('/api/analytics');
         await revalidate();
         setIsCreateModalOpen(false);
+        setEditingOrder(null);
+        setEditPassword('');
         setPrintOnCreate(false);
         // Reset form
         setNewOrderType('dine_in');
@@ -405,11 +528,11 @@ export default function Orders() {
         setOrderItems([]);
         setSelectedItemName('');
         setItemQty(1);
-        if (shouldPrint && createdOrder) {
-          handlePrintOrder(createdOrder);
+        if (shouldPrint && savedOrder) {
+          handlePrintOrder(savedOrder);
         }
       } else {
-        setFormError(data.error || 'Failed to create order');
+        setFormError(data.error || (isEditing ? 'Failed to update order' : 'Failed to create order'));
       }
     } catch {
       setFormError('Network error. Please try again.');
@@ -455,6 +578,8 @@ export default function Orders() {
           <button
             type="button"
             onClick={() => {
+              setEditingOrder(null);
+              setEditPassword('');
               setNewOrderType('dine_in');
               setOrderDate(getTodayStr());
               setDeliveryArea('');
@@ -796,6 +921,24 @@ export default function Orders() {
 
                   <button
                     type="button"
+                    onClick={() => openEditModal(order)}
+                    title="Update order"
+                    aria-label={`Update order ${order.orderId}`}
+                    className="shrink-0 p-2 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-700 transition-colors"
+                  >
+                    <Pencil size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openDeleteModal(order)}
+                    title="Delete order"
+                    aria-label={`Delete order ${order.orderId}`}
+                    className="shrink-0 p-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 transition-colors"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handlePrintOrder(order)}
                     disabled={isPrinting}
                     title="Print receipt"
@@ -838,8 +981,11 @@ export default function Orders() {
                 </div>
                 <div>
                   <h3 className="font-bold text-lg text-gray-900 leading-tight">
-                    Create Order
+                    {editingOrder ? 'Update Order' : 'Create Order'}
                   </h3>
+                  {editingOrder && (
+                    <p className="text-xs text-gray-400">#{editingOrder.orderId}</p>
+                  )}
                 </div>
               </div>
               <button
@@ -1202,49 +1348,204 @@ export default function Orders() {
                 )}
               </div>
 
+              {editingOrder && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-gray-100">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                      Status
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={editStatus}
+                        onChange={(e) => setEditStatus(e.target.value)}
+                        className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50 appearance-none pr-9"
+                      >
+                        <option value="preparing">Preparing</option>
+                        {newOrderType !== 'dine_in' && <option value="on_the_way">On the Way</option>}
+                        <option value="delivered">{newOrderType === 'dine_in' ? 'Served' : 'Delivered'}</option>
+                        <option value="cancelled">Cancelled</option>
+                      </select>
+                      <ChevronDown size={16} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                      Login Password <span className="text-red-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <Lock size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                      <input
+                        type="password"
+                        value={editPassword}
+                        onChange={(e) => setEditPassword(e.target.value)}
+                        required
+                        placeholder="Enter login password"
+                        autoComplete="current-password"
+                        className="w-full pl-9 pr-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Modal Actions */}
               <div className="pt-3 border-t border-gray-100 flex items-center justify-end gap-3">
                 <button
                   type="button"
-                  onClick={() => setIsCreateModalOpen(false)}
+                  onClick={() => {
+                    setIsCreateModalOpen(false);
+                    setEditingOrder(null);
+                    setEditPassword('');
+                  }}
                   disabled={submitting}
+                  className="px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-100 rounded-xl transition-colors disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                {editingOrder ? (
+                  <button
+                    type="submit"
+                    disabled={submitting || orderItems.length === 0}
+                    className="flex items-center gap-2 px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 size={16} className="animate-spin-slow" />
+                        <span>Updating...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pencil size={16} />
+                        <span>Update Order</span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="submit"
+                      onClick={() => setPrintOnCreate(false)}
+                      disabled={submitting || orderItems.length === 0}
+                      className="flex items-center gap-2 px-4 py-2.5 border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50"
+                    >
+                      {submitting && !printOnCreate ? (
+                        <>
+                          <Loader2 size={16} className="animate-spin-slow" />
+                          <span>Creating...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus size={16} />
+                          <span>Create Order</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="submit"
+                      onClick={() => setPrintOnCreate(true)}
+                      disabled={submitting || isPrinting || orderItems.length === 0}
+                      className="flex items-center gap-2 px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50"
+                    >
+                      {submitting && printOnCreate ? (
+                        <>
+                          <Loader2 size={16} className="animate-spin-slow" />
+                          <span>Creating...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Printer size={16} />
+                          <span>Create &amp; Print</span>
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 2-Step Delete Order Confirmation Modal */}
+      {orderToDelete && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md animate-fade-in">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-red-50 text-red-600 flex items-center justify-center">
+                  <Trash2 size={18} />
+                </div>
+                <div>
+                  <h3 className="font-bold text-lg text-gray-900 leading-tight">Delete Order</h3>
+                  <p className="text-xs text-gray-400">#{orderToDelete.orderId}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !deleting && setOrderToDelete(null)}
+                disabled={deleting}
+                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-lg hover:bg-gray-100 transition-colors"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmDeleteOrder} className="p-6 space-y-4">
+              <div className="rounded-xl bg-red-50/70 border border-red-100 p-3.5 text-xs text-red-900 space-y-1">
+                <p className="font-semibold">This will permanently remove the order from the database.</p>
+                <p className="text-red-700">
+                  {orderToDelete.profileName || orderToDelete.phone || 'Customer'} · Rs. {fmt(orderToDelete.totalAmount)}
+                </p>
+              </div>
+
+              {deleteError && (
+                <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl font-medium">
+                  {deleteError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                  Login Password <span className="text-red-500">*</span>
+                </label>
+                <div className="relative">
+                  <Lock size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                  <input
+                    type="password"
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                    required
+                    autoFocus
+                    placeholder="Enter login password to confirm"
+                    autoComplete="current-password"
+                    className="w-full pl-9 pr-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent bg-gray-50/50"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setOrderToDelete(null)}
+                  disabled={deleting}
                   className="px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-100 rounded-xl transition-colors disabled:opacity-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  onClick={() => setPrintOnCreate(false)}
-                  disabled={submitting || orderItems.length === 0}
-                  className="flex items-center gap-2 px-4 py-2.5 border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50"
+                  disabled={deleting || !deletePassword}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50"
                 >
-                  {submitting && !printOnCreate ? (
+                  {deleting ? (
                     <>
                       <Loader2 size={16} className="animate-spin-slow" />
-                      <span>Creating...</span>
+                      <span>Deleting...</span>
                     </>
                   ) : (
                     <>
-                      <Plus size={16} />
-                      <span>Create Order</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="submit"
-                  onClick={() => setPrintOnCreate(true)}
-                  disabled={submitting || isPrinting || orderItems.length === 0}
-                  className="flex items-center gap-2 px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50"
-                >
-                  {submitting && printOnCreate ? (
-                    <>
-                      <Loader2 size={16} className="animate-spin-slow" />
-                      <span>Creating...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Printer size={16} />
-                      <span>Create &amp; Print</span>
+                      <Trash2 size={16} />
+                      <span>Delete Order</span>
                     </>
                   )}
                 </button>

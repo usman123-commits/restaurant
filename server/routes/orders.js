@@ -244,4 +244,119 @@ router.patch('/:orderId/status', async (req, res) => {
   }
 });
 
+function checkPassword(req, res) {
+  const password = req.body?.password;
+  if (!password) {
+    res.status(400).json({ error: 'Password is required' });
+    return false;
+  }
+  if (password !== process.env.DASHBOARD_PASSWORD) {
+    res.status(401).json({ error: 'Invalid password' });
+    return false;
+  }
+  return true;
+}
+
+// PUT /api/orders/:orderId - update an existing order (requires dashboard login password)
+router.put('/:orderId', async (req, res) => {
+  try {
+    if (!checkPassword(req, res)) return;
+
+    const { orderId } = req.params;
+    const order = await Order.findOne({ orderId });
+    if (!order) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    const {
+      profileName,
+      phone = '',
+      items = [],
+      totalAmount,
+      deliveryAddress = '',
+      deliveryArea = '',
+      deliveryCharge = 0,
+      notes = '',
+      status,
+      orderType = order.orderType || 'dine_in',
+      timestamp: clientTimestamp,
+    } = req.body;
+
+    if (!ORDER_TYPES.includes(orderType)) {
+      return res.status(400).json({ error: `orderType must be one of: ${ORDER_TYPES.join(', ')}` });
+    }
+    if (orderType === 'phone_call' && !String(deliveryArea || '').trim()) {
+      return res.status(400).json({ error: 'Delivery area is required for phone orders' });
+    }
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ error: 'Order must contain at least one item' });
+    }
+
+    if (clientTimestamp) {
+      const parsed = new Date(clientTimestamp);
+      if (isNaN(parsed.getTime())) {
+        return res.status(400).json({ error: 'Invalid order date' });
+      }
+      order.timestamp = parsed;
+    }
+
+    const parsedItems = items.map((it) => ({
+      name:  it.name || it.item || '',
+      qty:   Number(it.qty) || 1,
+      price: Number(it.price) || 0,
+    }));
+
+    const computedTotal =
+      totalAmount != null && !isNaN(Number(totalAmount))
+        ? Number(totalAmount)
+        : parsedItems.reduce((sum, it) => sum + it.price * it.qty, 0);
+
+    const trimmedName = String(profileName || '').trim();
+    order.orderType = orderType;
+    order.phone = phone && phone.trim() ? phone.trim() : 'not_provided';
+    order.profileName = trimmedName || (orderType === 'phone_call' ? 'Phone Customer' : orderType === 'take_away' ? 'TakeAway Customer' : 'Dine-In Customer');
+    order.items = parsedItems;
+    order.totalAmount = computedTotal;
+    order.deliveryAddress = orderType === 'dine_in' ? (String(deliveryAddress || '').trim() || 'Dine In') : String(deliveryAddress || '').trim();
+    order.deliveryArea = orderType === 'phone_call' ? String(deliveryArea || '').trim() : '';
+    order.deliveryCharge = orderType === 'phone_call' ? (Number(deliveryCharge) || 0) : 0;
+    order.notes = String(notes || '').trim();
+
+    if (status) {
+      const nextStatus = String(status).toLowerCase();
+      if (!['preparing', 'on_the_way', 'delivered', 'cancelled'].includes(nextStatus)) {
+        return res.status(400).json({ error: 'Invalid order status' });
+      }
+      if (nextStatus !== order.status) {
+        order.status = nextStatus;
+        order.statusHistory.push({ status: nextStatus, at: new Date(), by: 'dashboard' });
+      }
+    }
+
+    await order.save();
+    res.json({ success: true, message: 'Order updated successfully', order });
+  } catch (err) {
+    console.error('Error updating order:', err.message);
+    res.status(500).json({ error: 'Failed to update order' });
+  }
+});
+
+// DELETE /api/orders/:orderId - delete an order (requires dashboard login password)
+router.delete('/:orderId', async (req, res) => {
+  try {
+    if (!checkPassword(req, res)) return;
+
+    const { orderId } = req.params;
+    const deleted = await Order.findOneAndDelete({ orderId });
+    if (!deleted) {
+      return res.status(404).json({ error: 'Order not found' });
+    }
+
+    res.json({ success: true, message: 'Order deleted successfully', orderId });
+  } catch (err) {
+    console.error('Error deleting order:', err.message);
+    res.status(500).json({ error: 'Failed to delete order' });
+  }
+});
+
 export default router;
