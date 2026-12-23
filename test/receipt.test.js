@@ -32,6 +32,7 @@ test('buildReceiptData normalizes dine-in and phone_call orders', () => {
   });
 
   assert.equal(dineIn.orderTypeLabel, 'Dine In');
+  assert.equal(dineIn.restaurantName, 'OTTO food on Wheels');
   assert.equal(dineIn.phone, '');
   assert.equal(dineIn.subtotal, 900);
   assert.equal(dineIn.deliveryCharge, 0);

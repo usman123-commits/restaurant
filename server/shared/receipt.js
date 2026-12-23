@@ -57,7 +57,7 @@ export function buildReceiptData(order = {}, options = {}) {
   const validDate = isNaN(timestamp.getTime()) ? new Date() : timestamp;
 
   return {
-    restaurantName: options.restaurantName || 'Mood & Food',
+    restaurantName: options.restaurantName || 'OTTO food on Wheels',
     restaurantSubtitle: options.restaurantSubtitle || 'Order Receipt',
     footerText: options.footerText || 'Thank you for your order!',
     orderId: String(order.orderId || '---'),

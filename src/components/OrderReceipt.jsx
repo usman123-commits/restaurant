@@ -31,7 +31,7 @@ export default function OrderReceipt({ order }) {
     <div className="print-receipt hidden print:block" aria-hidden="true">
       {/* Header */}
       <div className="text-center border-b border-dashed border-black pb-2 mb-2">
-        <div className="text-lg font-bold tracking-wide uppercase">
+        <div className="text-lg font-bold tracking-wide">
           {receipt.restaurantName}
         </div>
         {receipt.restaurantSubtitle && (
