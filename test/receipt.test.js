@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildReceiptData, parseReceiptItems } from '../server/shared/receipt.js';
+import { amountInWords, buildReceiptData, parseReceiptItems } from '../server/shared/receipt.js';
 
 test('parseReceiptItems handles array, JSON string, and comma-separated string', () => {
   assert.deepEqual(parseReceiptItems([{ name: 'Zinger Burger', qty: 2, price: 650 }]), [
@@ -32,7 +32,12 @@ test('buildReceiptData normalizes dine-in and phone_call orders', () => {
   });
 
   assert.equal(dineIn.orderTypeLabel, 'Dine In');
-  assert.equal(dineIn.restaurantName, 'OTTO food on Wheels');
+  assert.equal(dineIn.restaurantName, 'OTTO Food On Wheels');
+  assert.equal(dineIn.totalQty, 2);
+  assert.equal(dineIn.totalInWords, 'NINE HUNDRED');
+  assert.equal(dineIn.receivedAmount, 900);
+  assert.equal(dineIn.returnAmount, 0);
+  assert.equal(dineIn.termsText, 'No Return, No Refund, No Exchange');
   assert.equal(dineIn.phone, '');
   assert.equal(dineIn.subtotal, 900);
   assert.equal(dineIn.deliveryCharge, 0);
@@ -73,4 +78,11 @@ test('buildReceiptData handles missing totals and invalid timestamps gracefully'
   assert.equal(receipt.deliveryCharge, 100);
   assert.equal(receipt.total, 1100);
   assert.ok(!isNaN(new Date(receipt.timestamp).getTime()));
+});
+
+test('amountInWords formats amounts cleanly in uppercase English words', () => {
+  assert.equal(amountInWords(0), 'ZERO');
+  assert.equal(amountInWords(570), 'FIVE HUNDRED AND SEVENTY');
+  assert.equal(amountInWords(5100), 'FIVE THOUSAND ONE HUNDRED');
+  assert.equal(amountInWords(12345), 'TWELVE THOUSAND THREE HUNDRED AND FORTY FIVE');
 });

@@ -3,23 +3,34 @@ import { buildReceiptData } from '../../server/shared/receipt.js';
 
 function fmtAmount(n) {
   const num = Number(n || 0);
-  return Number.isFinite(num) ? num.toLocaleString('en-PK') : '0';
+  return Number.isFinite(num)
+    ? num.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : '0.00';
 }
 
 function formatDateTime(iso) {
   const d = new Date(iso);
-  return d.toLocaleString('en-PK', {
-    year: 'numeric',
-    month: 'short',
-    day: '2-digit',
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const year = d.getFullYear();
+  const time = d.toLocaleTimeString('en-PK', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: true,
   });
+  return `${day}-${month}-${year} ${time.toUpperCase()}`;
+}
+
+function StarDivider() {
+  return (
+    <div className="overflow-hidden whitespace-nowrap text-center text-[11px] leading-tight my-1 select-none">
+      ************************************************
+    </div>
+  );
 }
 
 /**
- * Renders a thermal 80mm receipt into document.body via a portal.
+ * Renders a thermal 80mm invoice receipt into document.body via a portal.
  * Hidden on screen; @media print hides #root and displays .print-receipt.
  */
 export default function OrderReceipt({ order }) {
@@ -29,84 +40,129 @@ export default function OrderReceipt({ order }) {
 
   return createPortal(
     <div className="print-receipt hidden print:block" aria-hidden="true">
-      {/* Header */}
-      <div className="text-center border-b border-dashed border-black pb-2 mb-2">
-        <div className="text-lg font-bold tracking-wide">
-          {receipt.restaurantName}
+      {/* Invoice Title & Restaurant Info */}
+      <div className="text-center mb-1">
+        <div className="text-sm font-bold tracking-widest uppercase mb-0.5">
+          {receipt.invoiceTitle}
         </div>
-        {receipt.restaurantSubtitle && (
-          <div className="text-xs">{receipt.restaurantSubtitle}</div>
-        )}
+        <div className="text-xs font-bold">{receipt.restaurantName}</div>
+        <div className="text-[11px] leading-snug">{receipt.restaurantAddress}</div>
       </div>
 
-      {/* Order metadata */}
-      <div className="text-xs space-y-0.5 border-b border-dashed border-black pb-2 mb-2">
-        <div className="flex justify-between font-bold">
-          <span>#{receipt.orderId}</span>
-          <span>[{receipt.orderTypeLabel}]</span>
+      <StarDivider />
+
+      {/* Invoice Metadata */}
+      <div className="text-[11px] space-y-0.5 mb-1.5">
+        <div className="flex justify-between gap-2">
+          <span className="font-bold">Invoice No.{receipt.orderId}</span>
+          <span className="shrink-0">[{receipt.orderTypeLabel}]</span>
         </div>
-        <div>Date: {formatDateTime(receipt.timestamp)}</div>
-        <div>Customer: {receipt.customerName}</div>
-        {receipt.phone && <div>Phone: {receipt.phone}</div>}
-        {receipt.deliveryArea && <div>Area: {receipt.deliveryArea}</div>}
+        <div>DATE:-{formatDateTime(receipt.timestamp)}</div>
+        <div>Name : {receipt.customerName}</div>
+        {receipt.phone && <div>Phone : {receipt.phone}</div>}
+        {receipt.deliveryArea && <div>Area : {receipt.deliveryArea}</div>}
         {receipt.deliveryAddress && receipt.deliveryAddress.toLowerCase() !== 'dine in' && (
-          <div>Address: {receipt.deliveryAddress}</div>
+          <div className="break-words">Address : {receipt.deliveryAddress}</div>
         )}
       </div>
 
-      {/* Items */}
-      <div className="border-b border-dashed border-black pb-2 mb-2">
-        <div className="flex justify-between font-bold text-xs border-b border-black pb-1 mb-1">
-          <span>ITEM</span>
-          <span>AMOUNT</span>
-        </div>
-        <div className="space-y-1 text-xs">
+      {/* Items Table */}
+      <table className="w-full border-collapse text-[11px] tabular-nums">
+        <thead>
+          <tr className="border-t border-b border-black">
+            <th className="text-left py-1 pr-1 font-bold">ITEM</th>
+            <th className="text-right py-1 px-1 font-bold w-7">QTY</th>
+            <th className="text-right py-1 px-1 font-bold w-14">RATE</th>
+            <th className="text-right py-1 pl-1 font-bold w-16">TOTAL</th>
+          </tr>
+        </thead>
+        <tbody>
           {receipt.items.length > 0 ? (
             receipt.items.map((item, idx) => (
-              <div key={idx} className="flex justify-between gap-2">
-                <span className="break-words">
-                  {item.qty}x {item.name}
-                </span>
-                {item.unitPrice > 0 && (
-                  <span className="shrink-0">Rs. {fmtAmount(item.lineTotal)}</span>
-                )}
-              </div>
+              <tr key={idx} className="align-top">
+                <td className="py-1 pr-1 break-words">
+                  {idx + 1}.{item.name}
+                </td>
+                <td className="py-1 px-1 text-right whitespace-nowrap">{item.qty}</td>
+                <td className="py-1 px-1 text-right whitespace-nowrap">
+                  {item.unitPrice > 0 ? fmtAmount(item.unitPrice) : '-'}
+                </td>
+                <td className="py-1 pl-1 text-right whitespace-nowrap">
+                  {item.unitPrice > 0 ? fmtAmount(item.lineTotal) : '-'}
+                </td>
+              </tr>
             ))
           ) : (
-            <div>No items</div>
+            <tr>
+              <td colSpan={4} className="py-1">
+                No items
+              </td>
+            </tr>
           )}
-        </div>
-      </div>
+        </tbody>
+      </table>
 
       {/* Totals */}
-      <div className="text-xs space-y-1 border-b border-dashed border-black pb-2 mb-2">
+      <div className="border-t border-black mt-1 pt-1 text-[11px] tabular-nums space-y-0.5">
         {receipt.deliveryCharge > 0 && (
           <>
             <div className="flex justify-between">
               <span>Subtotal</span>
-              <span>Rs. {fmtAmount(receipt.subtotal)}</span>
+              <span>{fmtAmount(receipt.subtotal)}</span>
             </div>
             <div className="flex justify-between">
               <span>Delivery</span>
-              <span>Rs. {fmtAmount(receipt.deliveryCharge)}</span>
+              <span>{fmtAmount(receipt.deliveryCharge)}</span>
             </div>
           </>
         )}
-        <div className="flex justify-between text-sm font-bold pt-0.5">
-          <span>TOTAL</span>
-          <span>Rs. {fmtAmount(receipt.total)}</span>
+        <div className="flex justify-between items-baseline font-bold pt-0.5">
+          <span>
+            {receipt.totalQty} Pc &nbsp; Total Amount
+          </span>
+          <span className="text-xs border-b border-black pb-0.5">
+            {fmtAmount(receipt.total)}
+          </span>
+        </div>
+      </div>
+
+      {/* Amount in Words */}
+      <div className="border-t border-b border-black py-1 my-1.5 text-[11px] font-bold break-words">
+        Rs.{receipt.totalInWords} ONLY
+      </div>
+
+      {/* Payment Info */}
+      <div className="text-[11px] tabular-nums space-y-0.5 border-b border-black pb-1.5 mb-1.5">
+        <div className="border-b border-black pb-1 mb-1">
+          Paid By: {receipt.paidBy}
+        </div>
+        <div className="flex justify-between">
+          <span>Received Amount</span>
+          <span>{fmtAmount(receipt.receivedAmount)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span>Return Amount</span>
+          <span>{fmtAmount(receipt.returnAmount)}</span>
         </div>
       </div>
 
       {/* Notes */}
       {receipt.notes && (
-        <div className="text-xs border-b border-dashed border-black pb-2 mb-2 break-words">
+        <div className="text-[11px] border-b border-black pb-1.5 mb-1.5 break-words">
           <span className="font-bold">Notes:</span> {receipt.notes}
         </div>
       )}
 
-      {/* Footer */}
-      <div className="text-center text-xs pt-1">
+      {/* Terms & Conditions */}
+      <div className="text-[11px] space-y-0.5">
+        <div className="font-bold">{receipt.termsTitle}</div>
+        <div>{receipt.termsText}</div>
+      </div>
+
+      <StarDivider />
+
+      {/* Footer (no software line) */}
+      <div className="text-center text-[11px] font-medium pt-0.5">
         {receipt.footerText}
       </div>
     </div>,
