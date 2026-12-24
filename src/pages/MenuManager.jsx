@@ -1,8 +1,46 @@
-import { useState } from 'react';
-import { UtensilsCrossed, Plus, X, ChevronDown, ChevronRight, Pencil, Check, Search, Trash2, Loader2 } from 'lucide-react';
+import { useState, useRef } from 'react';
+import { UtensilsCrossed, Plus, X, ChevronDown, ChevronRight, Pencil, Check, Search, Trash2, Loader2, ImagePlus, Upload, Info } from 'lucide-react';
 import { useStaleData, invalidateCache } from '../hooks/useStaleData';
 
 import { MenuSkeleton } from '../components/Skeleton';
+
+const RECOMMENDED_IMAGE_HINT = 'Best size: 800 × 800 px (1:1 square) · JPG, PNG or WebP · Max 5 MB';
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+async function uploadToCloudinary(file) {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Please select a valid image file (JPG, PNG, or WebP).');
+  }
+  if (file.size > MAX_IMAGE_BYTES) {
+    throw new Error('Image is larger than 5 MB. Please choose a smaller file.');
+  }
+
+  const signRes = await fetch('/api/menu/cloudinary-sign', {
+    method: 'POST',
+    credentials: 'include',
+  });
+  const signData = await signRes.json();
+  if (!signRes.ok) {
+    throw new Error(signData.error || 'Failed to prepare Cloudinary upload.');
+  }
+
+  const form = new FormData();
+  form.append('file', file);
+  form.append('api_key', signData.apiKey);
+  form.append('timestamp', String(signData.timestamp));
+  form.append('signature', signData.signature);
+  form.append('folder', signData.folder);
+
+  const upRes = await fetch(`https://api.cloudinary.com/v1_1/${signData.cloudName}/image/upload`, {
+    method: 'POST',
+    body: form,
+  });
+  const upData = await upRes.json();
+  if (!upRes.ok || !upData.secure_url) {
+    throw new Error(upData.error?.message || 'Cloudinary upload failed.');
+  }
+  return upData.secure_url;
+}
 function fmt(n) {
   if (n == null || n === '') return '0';
   const num = Number(String(n).replace(/[^0-9.\-]/g, ''));
@@ -19,13 +57,24 @@ export default function MenuManager() {
   const [showAdd, setShowAdd] = useState(false);
   const [editIdx, setEditIdx] = useState(null); // holds MongoDB _id string
   const [editData, setEditData] = useState({});
-  const [newItem, setNewItem] = useState({ category: '', item: '', price: '', description: '', available: 'TRUE' });
+  const [newItem, setNewItem] = useState({ category: '', item: '', price: '', description: '', available: 'TRUE', image_url: '' });
   const [collapsed, setCollapsed] = useState({});
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
   const [deleteConfirm, setDeleteConfirm] = useState(null);
   const [togglingIdx, setTogglingIdx] = useState(null); // holds MongoDB _id string
   const [deletingIdx, setDeletingIdx] = useState(null); // holds MongoDB _id string
+
+  // Image preview & Cloudinary upload/delete modals
+  const [previewItem, setPreviewItem] = useState(null);
+  const [previewDims, setPreviewDims] = useState(null);
+  const [imageModalTarget, setImageModalTarget] = useState(null); // { mode: 'item', item } | { mode: 'new' }
+  const [pendingFile, setPendingFile] = useState(null);
+  const [pendingPreviewUrl, setPendingPreviewUrl] = useState('');
+  const [pendingDims, setPendingDims] = useState(null);
+  const [imageError, setImageError] = useState('');
+  const [imageBusy, setImageBusy] = useState(false);
+  const fileInputRef = useRef(null);
 
   const { data: rawItems, revalidating, revalidate } = useStaleData(MENU_URL, {
     transform: (d) => (Array.isArray(d) ? d : []),
@@ -82,7 +131,7 @@ export default function MenuManager() {
     const data = payload || newItem;
     const cat = data.category === '__new__' ? (data._newCategory || '') : data.category;
     if (!data.item || !cat) return;
-    const body = { category: cat, item: data.item, price: data.price, description: data.description, available: data.available || 'TRUE' };
+    const body = { category: cat, item: data.item, price: data.price, description: data.description, available: data.available || 'TRUE', image_url: data.image_url || '' };
     setSaving(true);
     try {
       await fetch('/api/menu', {
@@ -91,7 +140,7 @@ export default function MenuManager() {
         credentials: 'include',
         body: JSON.stringify(body),
       });
-      setNewItem({ category: '', item: '', price: '', description: '', available: 'TRUE' });
+      setNewItem({ category: '', item: '', price: '', description: '', available: 'TRUE', image_url: '' });
       setShowAdd(false);
       fetchMenu();
     } catch { /* silent */ }
@@ -110,6 +159,101 @@ export default function MenuManager() {
       fetchMenu();
     } catch { /* silent */ }
     setDeletingIdx(null);
+  };
+
+  const closeUploadModal = () => {
+    if (imageBusy) return;
+    if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl);
+    setImageModalTarget(null);
+    setPendingFile(null);
+    setPendingPreviewUrl('');
+    setPendingDims(null);
+    setImageError('');
+  };
+
+  const openUploadModal = (target) => {
+    if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl);
+    setPreviewItem(null);
+    setPreviewDims(null);
+    setPendingFile(null);
+    setPendingPreviewUrl('');
+    setPendingDims(null);
+    setImageError('');
+    setImageModalTarget(target);
+  };
+
+  const handleFilePicked = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImageError('');
+    if (!file.type.startsWith('image/')) {
+      setImageError('Please select a valid image file (JPG, PNG, or WebP).');
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setImageError('Image is larger than 5 MB. Please choose a smaller file.');
+      return;
+    }
+    if (pendingPreviewUrl) URL.revokeObjectURL(pendingPreviewUrl);
+    const objectUrl = URL.createObjectURL(file);
+    setPendingFile(file);
+    setPendingPreviewUrl(objectUrl);
+    setPendingDims(null);
+  };
+
+  const handleUploadImage = async () => {
+    if (!pendingFile || !imageModalTarget) return;
+    setImageBusy(true);
+    setImageError('');
+    try {
+      const secureUrl = await uploadToCloudinary(pendingFile);
+      if (imageModalTarget.mode === 'new') {
+        setNewItem((prev) => ({ ...prev, image_url: secureUrl }));
+      } else {
+        const res = await fetch(`/api/menu/${imageModalTarget.item._id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ image_url: secureUrl }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.error || 'Failed to save image URL.');
+        }
+        fetchMenu();
+      }
+      closeUploadModal();
+    } catch (err) {
+      setImageError(err.message || 'Upload failed. Please try again.');
+    } finally {
+      setImageBusy(false);
+    }
+  };
+
+  const handleDeleteItemImage = async (item) => {
+    if (!item?._id) return;
+    setImageBusy(true);
+    setImageError('');
+    try {
+      const res = await fetch(`/api/menu/${item._id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ image_url: '' }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || 'Failed to remove image.');
+      }
+      setPreviewItem(null);
+      setPreviewDims(null);
+      if (imageModalTarget?.mode === 'item') closeUploadModal();
+      fetchMenu();
+    } catch (err) {
+      setImageError(err.message || 'Failed to remove image.');
+    } finally {
+      setImageBusy(false);
+    }
   };
 
   const toggleCategory = (cat) => {
@@ -235,6 +379,42 @@ export default function MenuManager() {
               className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
           </div>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            {newItem.image_url ? (
+              <div className="flex items-center gap-2.5 rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1.5">
+                <img
+                  src={newItem.image_url}
+                  alt="New item"
+                  className="w-9 h-9 rounded-md object-cover border border-gray-200"
+                />
+                <span className="text-xs text-gray-600 font-medium">Image attached</span>
+                <button
+                  type="button"
+                  onClick={() => openUploadModal({ mode: 'new' })}
+                  className="text-xs font-semibold text-brand-600 hover:underline"
+                >
+                  Change
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewItem((prev) => ({ ...prev, image_url: '' }))}
+                  className="text-xs font-semibold text-red-500 hover:underline"
+                >
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => openUploadModal({ mode: 'new' })}
+                className="inline-flex items-center gap-2 px-3 py-2 border border-dashed border-gray-300 hover:border-brand-400 hover:bg-brand-50/40 rounded-lg text-xs font-medium text-gray-600 transition-colors"
+              >
+                <ImagePlus size={15} className="text-brand-500" />
+                <span>Add Image (Optional)</span>
+              </button>
+            )}
+            <span className="text-[11px] text-gray-400">{RECOMMENDED_IMAGE_HINT}</span>
+          </div>
           <button
             onClick={() => addItem(newItem)}
             disabled={saving || !newItem.item || (!newItem.category || (newItem.category === '__new__' && !newItem._newCategory))}
@@ -296,15 +476,43 @@ export default function MenuManager() {
                         return (
                           <tr key={id} className={`transition-colors ${isEditing ? 'bg-brand-50/30' : 'hover:bg-gray-50'}`}>
                             <td className="px-5 py-3">
-                              {isEditing ? (
-                                <input
-                                  value={editData.item || ''}
-                                  onChange={(e) => setEditData({ ...editData, item: e.target.value })}
-                                  className="border border-gray-300 rounded px-2 py-1.5 text-sm w-full focus:outline-none focus:ring-2 focus:ring-brand-500"
-                                />
-                              ) : (
-                                <span className="text-gray-900 font-medium">{item.item}</span>
-                              )}
+                              <div className="flex items-center gap-3">
+                                {item.image_url ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => { setPreviewDims(null); setPreviewItem(item); }}
+                                    title="Click to preview exact image"
+                                    className="w-10 h-10 rounded-lg overflow-hidden border border-gray-200 hover:ring-2 hover:ring-brand-400 transition-all shrink-0 bg-gray-50"
+                                  >
+                                    <img
+                                      src={item.image_url}
+                                      alt={item.item}
+                                      className="w-full h-full object-cover"
+                                      loading="lazy"
+                                    />
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => openUploadModal({ mode: 'item', item })}
+                                    title={`Upload image (${RECOMMENDED_IMAGE_HINT})`}
+                                    className="w-10 h-10 rounded-lg border border-dashed border-gray-300 hover:border-brand-400 hover:bg-brand-50/40 text-gray-400 hover:text-brand-500 flex items-center justify-center transition-colors shrink-0"
+                                  >
+                                    <ImagePlus size={16} />
+                                  </button>
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  {isEditing ? (
+                                    <input
+                                      value={editData.item || ''}
+                                      onChange={(e) => setEditData({ ...editData, item: e.target.value })}
+                                      className="border border-gray-300 rounded px-2 py-1.5 text-sm w-full focus:outline-none focus:ring-2 focus:ring-brand-500"
+                                    />
+                                  ) : (
+                                    <span className="text-gray-900 font-medium block truncate">{item.item}</span>
+                                  )}
+                                </div>
+                              </div>
                             </td>
                             <td className="px-5 py-3">
                               {isEditing ? (
@@ -382,6 +590,13 @@ export default function MenuManager() {
                               ) : (
                                 <div className="flex items-center justify-end gap-1">
                                   <button
+                                    onClick={() => openUploadModal({ mode: 'item', item })}
+                                    className="p-1.5 text-gray-400 hover:text-brand-500 hover:bg-brand-50 rounded transition-colors"
+                                    title={item.image_url ? 'Update image' : 'Upload image'}
+                                  >
+                                    <ImagePlus size={16} />
+                                  </button>
+                                  <button
                                     onClick={() => {
                                       setEditIdx(id);
                                       setEditData({
@@ -436,6 +651,220 @@ export default function MenuManager() {
               )}
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Exact-Size Image Preview Modal */}
+      {previewItem && (
+        <div
+          className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4"
+          onClick={() => { setPreviewItem(null); setPreviewDims(null); }}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-[95vw] max-h-[92vh] flex flex-col overflow-hidden animate-fade-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-gray-100">
+              <div className="min-w-0">
+                <h3 className="font-bold text-gray-900 truncate">{previewItem.item}</h3>
+                <p className="text-xs text-gray-400">
+                  {previewDims
+                    ? `Exact size: ${previewDims.width} × ${previewDims.height} px`
+                    : 'Loading image dimensions...'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setPreviewItem(null); setPreviewDims(null); }}
+                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-lg hover:bg-gray-100 transition-colors"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-4 bg-gray-100/80 overflow-auto flex items-center justify-center">
+              <img
+                src={previewItem.image_url}
+                alt={previewItem.item}
+                onLoad={(e) => setPreviewDims({
+                  width: e.currentTarget.naturalWidth,
+                  height: e.currentTarget.naturalHeight,
+                })}
+                className="w-auto h-auto max-w-[88vw] max-h-[70vh] rounded-lg shadow-sm"
+              />
+            </div>
+
+            {imageError && (
+              <div className="mx-5 mt-3 p-2.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg">
+                {imageError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-t border-gray-100 bg-white">
+              <button
+                type="button"
+                onClick={() => handleDeleteItemImage(previewItem)}
+                disabled={imageBusy}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold transition-colors disabled:opacity-50"
+              >
+                {imageBusy ? <Spinner size={14} /> : <Trash2 size={14} />}
+                <span>Delete Image</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openUploadModal({ mode: 'item', item: previewItem })}
+                disabled={imageBusy}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+              >
+                <Upload size={14} />
+                <span>Update Image</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Upload / Update Image Modal (Cloudinary + Best Size Prompt) */}
+      {imageModalTarget && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md animate-fade-in overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-brand-50 text-brand-500 flex items-center justify-center shrink-0">
+                  <ImagePlus size={18} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-bold text-base text-gray-900 truncate">
+                    {imageModalTarget.mode === 'new'
+                      ? 'Upload Item Image'
+                      : imageModalTarget.item.image_url
+                        ? 'Update Item Image'
+                        : 'Upload Item Image'}
+                  </h3>
+                  {imageModalTarget.mode === 'item' && (
+                    <p className="text-xs text-gray-400 truncate">{imageModalTarget.item.item}</p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeUploadModal}
+                disabled={imageBusy}
+                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-lg hover:bg-gray-100 transition-colors"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              {/* Best size prompt */}
+              <div className="flex items-start gap-2.5 rounded-xl bg-amber-50 border border-amber-200/80 px-3.5 py-2.5 text-xs text-amber-900">
+                <Info size={15} className="shrink-0 mt-0.5 text-amber-600" />
+                <div>
+                  <p className="font-semibold">Recommended Image Size</p>
+                  <p className="text-amber-800 mt-0.5">{RECOMMENDED_IMAGE_HINT}</p>
+                </div>
+              </div>
+
+              {imageError && (
+                <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl font-medium">
+                  {imageError}
+                </div>
+              )}
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/*"
+                onChange={handleFilePicked}
+                className="hidden"
+              />
+
+              {pendingPreviewUrl ? (
+                <div className="rounded-xl border border-gray-200 bg-gray-50 p-3 flex flex-col items-center gap-2">
+                  <img
+                    src={pendingPreviewUrl}
+                    alt="Selected preview"
+                    onLoad={(e) => setPendingDims({
+                      width: e.currentTarget.naturalWidth,
+                      height: e.currentTarget.naturalHeight,
+                    })}
+                    className="max-h-56 w-auto rounded-lg object-contain border border-gray-200 bg-white"
+                  />
+                  <div className="flex items-center justify-between w-full text-xs text-gray-500 pt-1">
+                    <span className="truncate">{pendingFile?.name}</span>
+                    {pendingDims && (
+                      <span className="shrink-0 font-semibold text-gray-700">
+                        {pendingDims.width} × {pendingDims.height} px
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={imageBusy}
+                    className="text-xs font-semibold text-brand-600 hover:underline"
+                  >
+                    Choose a different file
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={imageBusy}
+                  className="w-full py-10 px-4 rounded-xl border-2 border-dashed border-gray-300 hover:border-brand-400 hover:bg-brand-50/30 flex flex-col items-center justify-center gap-2 text-gray-500 transition-colors"
+                >
+                  <Upload size={24} className="text-brand-500" />
+                  <span className="text-sm font-semibold text-gray-700">Click to select an image</span>
+                  <span className="text-xs text-gray-400">Uploads to Cloudinary</span>
+                </button>
+              )}
+
+              <div className="pt-2 flex items-center justify-between gap-3">
+                {imageModalTarget.mode === 'item' && imageModalTarget.item.image_url ? (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteItemImage(imageModalTarget.item)}
+                    disabled={imageBusy}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 text-xs font-semibold transition-colors disabled:opacity-50"
+                  >
+                    <Trash2 size={14} />
+                    <span>Delete</span>
+                  </button>
+                ) : <span />}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={closeUploadModal}
+                    disabled={imageBusy}
+                    className="px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-100 rounded-xl transition-colors disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleUploadImage}
+                    disabled={imageBusy || !pendingFile}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50"
+                  >
+                    {imageBusy ? (
+                      <>
+                        <Loader2 size={16} className="animate-spin-slow" />
+                        <span>Uploading...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload size={16} />
+                        <span>Upload &amp; Save</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>
