@@ -143,3 +143,15 @@ const botConfigSchema = new Schema({
 }, schemaOpts);
 
 export const BotConfig = mongoose.models.BotConfig || mongoose.model('BotConfig', botConfigSchema);
+
+// ─── Location ────────────────────────────────────────────────────────────────
+// Delivery areas stored as individual documents (one per area) so external
+// services can query the `locations` collection directly.
+const locationSchema = new Schema({
+  name:    { type: String, required: true, unique: true },
+  charge:  { type: Number, required: true },
+  minutes: { type: Number, default: null },
+  aliases: { type: [String], default: [] },
+}, schemaOpts);
+
+export const Location = mongoose.models.Location || mongoose.model('Location', locationSchema);

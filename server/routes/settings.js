@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { BotConfig, MenuItem } from '../models.js';
+import { BotConfig, Location, MenuItem } from '../models.js';
 import { DEFAULT_AREAS, DEFAULT_PAYMENT, validateAreas } from '../shared/deliveryAreas.js';
 
 const router = Router();
@@ -68,21 +68,41 @@ router.patch('/', async (req, res) => {
 // were entered as menu items before (category "Delivery charges"; the bot never read those)
 router.get('/bot', async (req, res) => {
   try {
-    const [payment, areasDoc, menuRows] = await Promise.all([
+    const [payment, locationDocs, areasDoc, menuRows] = await Promise.all([
       BotConfig.findOne({ key: 'PAYMENT_INFO' }).lean(),
+      Location.find().sort({ _id: 1 }).lean(),
       BotConfig.findOne({ key: 'DELIVERY_AREAS' }).lean(),
       MenuItem.find({ category: /^\s*delivery\s*(charges?|fee|fees)?\s*$/i }).lean(),
     ]);
-    let savedAreas = null;
-    try {
-      savedAreas = areasDoc?.value ? JSON.parse(areasDoc.value) : null;
-    } catch { /* bad JSON: show the built-in list */ }
+    let savedAreas = locationDocs.length
+      ? locationDocs.map(({ name, charge, minutes, aliases }) => ({ name, charge, minutes: minutes ?? null, aliases: aliases || [] }))
+      : null;
+
+    // One-time migration: if `locations` is empty but `botconfigs.DELIVERY_AREAS` exists, copy them over.
+    if (!savedAreas && areasDoc?.value) {
+      try {
+        const legacy = JSON.parse(areasDoc.value);
+        if (Array.isArray(legacy) && legacy.length) {
+          savedAreas = legacy;
+          await Location.insertMany(
+            legacy.map((a) => ({
+              name: a.name,
+              charge: Number(a.charge) || 0,
+              minutes: a.minutes ?? null,
+              aliases: Array.isArray(a.aliases) ? a.aliases : [],
+            })),
+            { ordered: false }
+          ).catch(() => {});
+        }
+      } catch { /* bad JSON: show the built-in list */ }
+    }
+
     res.json({
       paymentInfo: payment?.value?.trim() || DEFAULT_PAYMENT,
       paymentDefault: DEFAULT_PAYMENT,
       paymentSaved: Boolean(payment?.value?.trim()),
-      deliveryAreas: Array.isArray(savedAreas) && savedAreas.length ? savedAreas : DEFAULT_AREAS,
-      deliverySaved: Array.isArray(savedAreas) && savedAreas.length > 0,
+      deliveryAreas: savedAreas && savedAreas.length ? savedAreas : DEFAULT_AREAS,
+      deliverySaved: Boolean(savedAreas && savedAreas.length > 0),
       menuDeliveryItems: menuRows.map((r) => ({ name: String(r.item || '').trim(), charge: Number(r.price) || 0 })).filter((r) => r.name),
     });
   } catch (err) {
@@ -111,7 +131,14 @@ router.put('/delivery-areas', async (req, res) => {
   try {
     const { areas, errors } = validateAreas(req.body?.areas);
     if (errors.length) return res.status(400).json({ error: errors.join('. '), errors });
+
+    // Store each area as a document in `locations` and keep `botconfigs.DELIVERY_AREAS` synced for the WhatsApp bot.
+    await Location.deleteMany({});
+    if (areas.length) {
+      await Location.insertMany(areas);
+    }
     await setConfigValue('DELIVERY_AREAS', JSON.stringify(areas));
+
     res.json({ success: true, deliveryAreas: areas, deliverySaved: true });
   } catch (err) {
     console.error('Error saving delivery areas:', err.message);
