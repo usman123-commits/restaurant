@@ -181,6 +181,21 @@ export function localDayRange(dateStr) {
   return { from: new Date(y, m - 1, d).toISOString(), to: new Date(y, m - 1, d + 1).toISOString() };
 }
 
+/** [from, to) ISO instants for an optional local date range ('YYYY-MM-DD' from / to). */
+export function localDateRange(fromStr, toStr) {
+  let from;
+  let to;
+  if (fromStr) {
+    const [y, m, d] = fromStr.split('-').map(Number);
+    if (y && m && d) from = new Date(y, m - 1, d).toISOString();
+  }
+  if (toStr) {
+    const [y, m, d] = toStr.split('-').map(Number);
+    if (y && m && d) to = new Date(y, m - 1, d + 1).toISOString();
+  }
+  return from || to ? { from, to } : null;
+}
+
 /** Build `/path?k=v` skipping empty values, with stable key order (= stable cache key). */
 export function buildUrl(path, params) {
   const qs = new URLSearchParams();

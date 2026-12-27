@@ -15,6 +15,7 @@ import {
   Printer,
   Pencil,
   Lock,
+  Banknote,
 } from 'lucide-react';
 import { useStaleData, invalidateCache } from '../hooks/useStaleData';
 import LoadMoreButton from '../components/LoadMoreButton';
@@ -22,7 +23,7 @@ import LoadingBar from '../components/LoadingBar';
 import { TAB_NAMES as tabs, isDineIn, isPhoneCall, isTakeAway, matchesTab } from '../../server/shared/orderTabs.js';
 import { DEFAULT_AREAS } from '../../server/shared/deliveryAreas.js';
 import { PAYMENT_METHODS } from '../../server/shared/paymentMethods.js';
-import { usePagedList, usePrefetchInto, useDebouncedValue, localDayRange, buildUrl } from '../hooks/usePagedList';
+import { usePagedList, usePrefetchInto, useDebouncedValue, localDateRange, buildUrl } from '../hooks/usePagedList';
 
 import { OrdersSkeleton } from '../components/Skeleton';
 import OrderReceipt from '../components/OrderReceipt';
@@ -107,7 +108,8 @@ const HISTORY_TABS = new Set(['Delivered', 'Served', 'Cancelled']);
 
 export default function Orders() {
   const [activeTab, setActiveTab] = useState('All');
-  const [selectedDate, setSelectedDate] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [updatingId, setUpdatingId] = useState(null);
   const [receiptOrder, setReceiptOrder] = useState(null);
   const [isPrinting, setIsPrinting] = useState(false);
@@ -148,7 +150,7 @@ export default function Orders() {
   // Every filter is part of the URL: the server filters/paginates, and each
   // filter combination gets its own stale-while-revalidate cache entry.
   const debouncedSearch = useDebouncedValue(search.trim());
-  const range = localDayRange(selectedDate);
+  const range = localDateRange(fromDate, toDate);
   const filterParams = { from: range?.from, to: range?.to, q: debouncedSearch, limit: PAGE_SIZE };
   // Param order matters: this string is the cache key, shared with the prefetch below.
   const urlForTab = (tab) => buildUrl(ORDERS_URL, { tab, ...filterParams });
@@ -169,11 +171,12 @@ export default function Orders() {
     mutateItems,
   } = usePagedList(listUrl, 'orders', {
     // Live views refresh on their own; finished orders and past days only on open.
-    pollInterval: !HISTORY_TABS.has(activeTab) && (!selectedDate || selectedDate === getTodayStr())
+    pollInterval: !HISTORY_TABS.has(activeTab) && (!toDate || toDate >= getTodayStr())
       ? LIVE_REFRESH_MS
       : 0,
   });
   const counts = rawOrders?.counts || {};
+  const summary = rawOrders?.summary;
 
   // Fetch menu items for the item picker
   const { data: rawMenu } = useStaleData('/api/menu');
@@ -610,6 +613,47 @@ export default function Orders() {
         </div>
       </div>
 
+      {/* Top Summary Cards (reflect date & search filter only, not status tab) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="bg-white rounded-xl shadow-sm p-5 border border-gray-100">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Total Orders</p>
+              <p className="text-2xl font-bold text-gray-900 mt-1">
+                {fmt(summary?.totalOrders ?? counts.All ?? 0)}
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-lg bg-brand-50 text-brand-500 flex items-center justify-center">
+              <ShoppingBag size={20} />
+            </div>
+          </div>
+          <p className="text-xs text-gray-400 mt-2">
+            {fromDate || toDate
+              ? `${fromDate || 'Start'} → ${toDate || 'Now'}`
+              : 'All time'}
+          </p>
+        </div>
+
+        <div className="bg-white rounded-xl shadow-sm p-5 border border-gray-100">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Total Amount</p>
+              <p className="text-2xl font-bold text-gray-900 mt-1">
+                Rs. {fmt(summary?.totalAmount ?? 0)}
+              </p>
+            </div>
+            <div className="w-10 h-10 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <Banknote size={20} />
+            </div>
+          </div>
+          <p className="text-xs text-gray-400 mt-2">
+            {fromDate || toDate
+              ? `${fromDate || 'Start'} → ${toDate || 'Now'} · excludes cancelled`
+              : 'All time · excludes cancelled'}
+          </p>
+        </div>
+      </div>
+
       {/* Tabs and Date Filter Controls */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white/40 p-1.5 rounded-2xl">
         {/* Status / Type Tabs */}
@@ -625,22 +669,20 @@ export default function Orders() {
               }`}
             >
               {tab}
-              {tab !== 'All' && (
-                <span className="ml-1.5 text-xs opacity-75">
-                  ({counts[tab] ?? 0})
-                </span>
-              )}
+              <span className="ml-1.5 text-xs opacity-75">
+                ({counts[tab] ?? 0})
+              </span>
             </button>
           ))}
         </div>
 
         {/* Date Filter Bar */}
-        <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl shadow-2xs border border-gray-200 shrink-0 self-start md:self-auto">
+        <div className="flex flex-wrap items-center gap-1.5 bg-white p-1 rounded-xl shadow-2xs border border-gray-200 shrink-0 self-start md:self-auto">
           <button
             type="button"
-            onClick={() => setSelectedDate('')}
+            onClick={() => { setFromDate(''); setToDate(''); }}
             className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              selectedDate === ''
+              !fromDate && !toDate
                 ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
                 : 'text-gray-500 hover:text-gray-900'
             }`}
@@ -649,9 +691,9 @@ export default function Orders() {
           </button>
           <button
             type="button"
-            onClick={() => setSelectedDate(getTodayStr())}
+            onClick={() => { const t = getTodayStr(); setFromDate(t); setToDate(t); }}
             className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              selectedDate === getTodayStr()
+              fromDate === getTodayStr() && toDate === getTodayStr()
                 ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
                 : 'text-gray-500 hover:text-gray-900'
             }`}
@@ -660,9 +702,9 @@ export default function Orders() {
           </button>
           <button
             type="button"
-            onClick={() => setSelectedDate(getYesterdayStr())}
+            onClick={() => { const y = getYesterdayStr(); setFromDate(y); setToDate(y); }}
             className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              selectedDate === getYesterdayStr()
+              fromDate === getYesterdayStr() && toDate === getYesterdayStr()
                 ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
                 : 'text-gray-500 hover:text-gray-900'
             }`}
@@ -670,21 +712,37 @@ export default function Orders() {
             Yesterday
           </button>
 
-          <div className="h-4 w-px bg-gray-200 mx-0.5" />
+          <div className="h-4 w-px bg-gray-200 mx-0.5 hidden sm:block" />
 
-          <div className="flex items-center gap-1 pl-1 pr-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 pl-1 pr-1.5">
             <Calendar size={14} className="text-gray-400 shrink-0" />
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="text-xs text-gray-700 bg-transparent focus:outline-none cursor-pointer"
-              title="Pick a specific date"
-            />
-            {selectedDate && (
+            <label className="flex items-center gap-1 text-[11px] font-medium text-gray-400">
+              <span>From</span>
+              <input
+                type="date"
+                value={fromDate}
+                max={toDate || undefined}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="text-xs text-gray-700 bg-transparent focus:outline-none cursor-pointer"
+                title="From date (empty = from first order)"
+              />
+            </label>
+            <span className="text-gray-300 text-xs">–</span>
+            <label className="flex items-center gap-1 text-[11px] font-medium text-gray-400">
+              <span>To</span>
+              <input
+                type="date"
+                value={toDate}
+                min={fromDate || undefined}
+                onChange={(e) => setToDate(e.target.value)}
+                className="text-xs text-gray-700 bg-transparent focus:outline-none cursor-pointer"
+                title="To date (empty = till now)"
+              />
+            </label>
+            {(fromDate || toDate) && (
               <button
                 type="button"
-                onClick={() => setSelectedDate('')}
+                onClick={() => { setFromDate(''); setToDate(''); }}
                 className="text-gray-400 hover:text-gray-600 p-0.5 rounded hover:bg-gray-100 ml-0.5"
                 title="Clear date filter"
               >

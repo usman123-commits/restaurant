@@ -22,6 +22,31 @@ function tabCounts(base) {
   ).then(Object.fromEntries);
 }
 
+async function orderSummary(base) {
+  const [row] = await Order.aggregate([
+    { $match: base },
+    {
+      $group: {
+        _id: null,
+        totalOrders: { $sum: 1 },
+        totalAmount: {
+          $sum: {
+            $cond: [
+              { $ne: [{ $toLower: { $ifNull: ['$status', ''] } }, 'cancelled'] },
+              { $ifNull: ['$totalAmount', 0] },
+              0,
+            ],
+          },
+        },
+      },
+    },
+  ]);
+  return {
+    totalOrders: row?.totalOrders || 0,
+    totalAmount: Math.round((row?.totalAmount || 0) * 100) / 100,
+  };
+}
+
 async function tabPage(tab, base, limitParam, cursor) {
   const limit = tab.active ? ACTIVE_TAB_LIMIT : clampLimit(limitParam, 20, 100);
   const page = await fetchPage(Order, and(base, tabMongoFilter(tab.name)), { limit, cursor });
@@ -40,11 +65,12 @@ router.get('/', async (req, res) => {
 
     const cursor = parseCursor(req.query.before);
     const base = baseFilter(req.query);
-    const [page, counts] = await Promise.all([
+    const [page, counts, summary] = await Promise.all([
       tabPage(getTab(req.query.tab), base, req.query.limit, cursor),
       cursor ? null : tabCounts(base),
+      cursor ? null : orderSummary(base),
     ]);
-    res.json({ ...page, ...(counts && { counts }) });
+    res.json({ ...page, ...(counts && { counts }), ...(summary && { summary }) });
   } catch (err) {
     console.error('Error fetching orders:', err.message);
     res.status(500).json({ error: 'Failed to fetch orders' });
@@ -58,11 +84,12 @@ router.get('/', async (req, res) => {
 router.get('/tabs', async (req, res) => {
   try {
     const base = baseFilter(req.query);
-    const [pages, counts] = await Promise.all([
+    const [pages, counts, summary] = await Promise.all([
       Promise.all(ORDER_TABS.map((tab) => tabPage(tab, base, req.query.limit, null))),
       tabCounts(base),
+      orderSummary(base),
     ]);
-    res.json(Object.fromEntries(ORDER_TABS.map((tab, i) => [tab.name, { ...pages[i], counts }])));
+    res.json(Object.fromEntries(ORDER_TABS.map((tab, i) => [tab.name, { ...pages[i], counts, summary }])));
   } catch (err) {
     console.error('Error fetching order tabs:', err.message);
     res.status(500).json({ error: 'Failed to fetch order tabs' });
