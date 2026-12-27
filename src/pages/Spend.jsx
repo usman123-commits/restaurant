@@ -19,7 +19,7 @@ import {
   AlertTriangle,
   GlassWater,
 } from 'lucide-react';
-import { usePagedList, usePrefetchInto, useDebouncedValue, localDayRange, buildUrl } from '../hooks/usePagedList';
+import { usePagedList, usePrefetchInto, useDebouncedValue, localDateRange, buildUrl } from '../hooks/usePagedList';
 import LoadMoreButton from '../components/LoadMoreButton';
 import LoadingBar from '../components/LoadingBar';
 
@@ -99,7 +99,8 @@ const PAGE_SIZE = 20;
 
 export default function Spend() {
   const [activeCategory, setActiveCategory] = useState('All');
-  const [selectedDate, setSelectedDate] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [expenseToDelete, setExpenseToDelete] = useState(null);
@@ -116,7 +117,7 @@ export default function Spend() {
   // Every filter is part of the URL: the server filters/paginates, and each
   // filter combination gets its own stale-while-revalidate cache entry.
   const debouncedSearch = useDebouncedValue(search.trim());
-  const range = localDayRange(selectedDate);
+  const range = localDateRange(fromDate, toDate);
   const filterParams = {
     from: range?.from,
     to: range?.to,
@@ -308,57 +309,73 @@ export default function Spend() {
 
         <div className="flex flex-wrap items-center gap-3">
           {/* Date Filter Bar */}
-          <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl shadow-2xs border border-gray-200 shrink-0">
-            <button
-              type="button"
-              onClick={() => setSelectedDate('')}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                selectedDate === ''
-                  ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
-                  : 'text-gray-500 hover:text-gray-900'
-              }`}
-            >
-              All Dates
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedDate(getTodayStr())}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                selectedDate === getTodayStr()
-                  ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
-                  : 'text-gray-500 hover:text-gray-900'
-              }`}
-            >
-              Today
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedDate(getYesterdayStr())}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                selectedDate === getYesterdayStr()
-                  ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
-                  : 'text-gray-500 hover:text-gray-900'
-              }`}
-            >
-              Yesterday
-            </button>
+          <div className="flex flex-col gap-1.5 bg-white p-1.5 rounded-xl shadow-2xs border border-gray-200 shrink-0">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => { setFromDate(''); setToDate(''); }}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                  !fromDate && !toDate
+                    ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
+                    : 'text-gray-500 hover:text-gray-900'
+                }`}
+              >
+                All Dates
+              </button>
+              <button
+                type="button"
+                onClick={() => { const t = getTodayStr(); setFromDate(t); setToDate(t); }}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                  fromDate === getTodayStr() && toDate === getTodayStr()
+                    ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
+                    : 'text-gray-500 hover:text-gray-900'
+                }`}
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                onClick={() => { const y = getYesterdayStr(); setFromDate(y); setToDate(y); }}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                  fromDate === getYesterdayStr() && toDate === getYesterdayStr()
+                    ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
+                    : 'text-gray-500 hover:text-gray-900'
+                }`}
+              >
+                Yesterday
+              </button>
+            </div>
 
-            <div className="h-4 w-px bg-gray-200 mx-0.5" />
-
-            <div className="flex items-center gap-1 pl-1 pr-1.5">
-              <Calendar size={14} className="text-gray-400 shrink-0" />
-              <input
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="text-xs text-gray-700 bg-transparent focus:outline-none cursor-pointer"
-                title="Pick a specific date"
-              />
-              {selectedDate && (
+            <div className="flex items-center gap-1.5 pt-1 border-t border-gray-100 px-1">
+              <Calendar size={13} className="text-gray-400 shrink-0" />
+              <label className="flex items-center gap-1 text-[11px] font-medium text-gray-400">
+                <span>From</span>
+                <input
+                  type="date"
+                  value={fromDate}
+                  max={toDate || undefined}
+                  onChange={(e) => setFromDate(e.target.value)}
+                  className="text-xs text-gray-700 bg-transparent focus:outline-none cursor-pointer"
+                  title="From date (empty = from first expense)"
+                />
+              </label>
+              <span className="text-gray-300 text-xs">–</span>
+              <label className="flex items-center gap-1 text-[11px] font-medium text-gray-400">
+                <span>To</span>
+                <input
+                  type="date"
+                  value={toDate}
+                  min={fromDate || undefined}
+                  onChange={(e) => setToDate(e.target.value)}
+                  className="text-xs text-gray-700 bg-transparent focus:outline-none cursor-pointer"
+                  title="To date (empty = till now)"
+                />
+              </label>
+              {(fromDate || toDate) && (
                 <button
                   type="button"
-                  onClick={() => setSelectedDate('')}
-                  className="text-gray-400 hover:text-gray-600 p-0.5 rounded hover:bg-gray-100 ml-0.5"
+                  onClick={() => { setFromDate(''); setToDate(''); }}
+                  className="text-gray-400 hover:text-gray-600 p-0.5 rounded hover:bg-gray-100 ml-auto"
                   title="Clear date filter"
                 >
                   <X size={13} />
