@@ -575,7 +575,7 @@ export default function Orders() {
           </div>
 
           {/* Compact Summary Cards (reflect date & search filter only, not status tab) */}
-          <div className="flex items-center gap-2.5 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap sm:ml-6">
             <div className="bg-white rounded-xl shadow-2xs border border-gray-200 px-3.5 py-1.5 flex items-center gap-2.5">
               <div className="w-7 h-7 rounded-lg bg-brand-50 text-brand-500 flex items-center justify-center shrink-0">
                 <ShoppingBag size={14} />
@@ -762,10 +762,9 @@ export default function Orders() {
                 key={order.orderId}
                 className="bg-white rounded-xl shadow-sm p-5 animate-fade-in flex flex-col h-full"
               >
-                {/* Header -- line 1: the full order ID; line 2: type badge + name, status on the right.
-                    Long IDs (OTTO- + 13 digits) get the whole width, and every header has the same shape. */}
+                {/* Header -- line 1: order ID; line 2: type badge + name, status on the right. */}
                 <div className="mb-3 space-y-1">
-                  <p className="font-semibold text-gray-900 break-all">
+                  <p className="font-semibold text-gray-900 truncate" title={`#${order.orderId || '---'}`}>
                     #{order.orderId || '---'}
                   </p>
                   <div className="flex items-center justify-between gap-3">
@@ -793,17 +792,17 @@ export default function Orders() {
                   </div>
                 </div>
 
-                {/* Items */}
-                <div className="border-t border-gray-100 pt-3 mb-3">
+                {/* Items -- flex-1 stretches this section to match the tallest card in the row */}
+                <div className="flex-1 border-t border-gray-100 pt-3 mb-3">
                   {items.length > 0 ? (
                     <ul className="space-y-1">
                       {items.map((item, i) => (
-                        <li key={i} className="text-sm text-gray-600 flex justify-between">
-                          <span>
+                        <li key={i} className="text-sm text-gray-600 flex justify-between gap-2">
+                          <span className="min-w-0">
                             {item.quantity || item.qty || 1}x {item.name || item.item || item}
                           </span>
                           {item.price != null && (
-                            <span className="text-gray-400">Rs. {fmt(item.price * (item.quantity || item.qty || 1))}</span>
+                            <span className="text-gray-400 shrink-0">Rs. {fmt(item.price * (item.quantity || item.qty || 1))}</span>
                           )}
                         </li>
                       ))}
@@ -813,7 +812,7 @@ export default function Orders() {
                   )}
                 </div>
 
-                {/* Footer info */}
+                {/* Footer info -- dedicated fixed slots so every card aligns across a row */}
                 <div className="border-t border-gray-100 pt-3 pb-3 space-y-1.5">
                   {(() => {
                     const deliveryCharge = Number(order.deliveryCharge) || 0;
@@ -824,7 +823,7 @@ export default function Orders() {
                     const itemsCharge = order.subtotal != null
                       ? Number(order.subtotal)
                       : (computedItems > 0 ? computedItems : Math.max(0, (Number(order.totalAmount) || 0) - deliveryCharge));
-                    return (!dineIn && !takeAway) || deliveryCharge > 0 ? (
+                    return (
                       <div className="space-y-1 text-xs text-gray-500 pb-1">
                         <div className="flex items-center justify-between">
                           <span>Items</span>
@@ -835,7 +834,7 @@ export default function Orders() {
                           <span>Rs. {fmt(deliveryCharge)}</span>
                         </div>
                       </div>
-                    ) : null;
+                    );
                   })()}
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-semibold text-gray-900">
@@ -847,47 +846,46 @@ export default function Orders() {
                     </span>
                   </div>
 
-                  {/* Phone */}
-                  <p className="text-xs text-gray-400 flex items-center gap-1">
-                    <Phone size={12} />
-                    <span>{order.phone && order.phone !== '' ? order.phone : 'not_provided'}</span>
-                    {order.paymentMethod && (
-                      <span
-                        className={`ml-auto px-2 py-0.5 rounded-md text-[10px] font-semibold ${
-                          order.paymentMethod.toLowerCase() === 'pending'
-                            ? 'bg-red-50 text-red-600 border border-red-100'
-                            : 'bg-gray-100 text-gray-600'
-                        }`}
-                      >
-                        {order.paymentMethod}
-                      </span>
-                    )}
+                  {/* Phone + Payment */}
+                  <p className="text-xs text-gray-400 flex items-center gap-1 h-5">
+                    <Phone size={12} className="shrink-0" />
+                    <span className="truncate">{order.phone && order.phone !== '' ? order.phone : 'not_provided'}</span>
+                    <span
+                      className={`ml-auto shrink-0 px-2 py-0.5 rounded-md text-[10px] font-semibold ${
+                        (order.paymentMethod || '').toLowerCase() === 'pending'
+                          ? 'bg-red-50 text-red-600 border border-red-100'
+                          : 'bg-gray-100 text-gray-600'
+                      }`}
+                    >
+                      {order.paymentMethod || 'By Hand'}
+                    </span>
                   </p>
 
-                  {/* Location MapPin - only for delivery orders */}
-                  {!dineIn && order.deliveryAddress && (
-                    <p className="text-xs text-gray-400 flex items-center gap-1">
-                      <MapPin size={12} />
-                      <span className="truncate">{order.deliveryAddress}</span>
-                    </p>
-                  )}
+                  {/* Location / Table dedicated 1-line slot */}
+                  <p
+                    className={`text-xs flex items-center gap-1 h-4 ${
+                      dineIn && order.deliveryAddress && order.deliveryAddress.toLowerCase() !== 'dine in'
+                        ? 'text-brand-600 font-medium'
+                        : 'text-gray-400'
+                    }`}
+                    title={order.deliveryAddress || ''}
+                  >
+                    {dineIn ? <UtensilsCrossed size={12} className="shrink-0" /> : <MapPin size={12} className="shrink-0" />}
+                    <span className="truncate">
+                      {dineIn
+                        ? (order.deliveryAddress || 'Dine In')
+                        : (order.deliveryAddress || (takeAway ? 'TakeAway' : 'No address'))}
+                    </span>
+                  </p>
 
-                  {/* Table/Source details for Dine-In */}
-                  {dineIn && order.deliveryAddress && order.deliveryAddress.toLowerCase() !== 'dine in' && (
-                    <p className="text-xs text-brand-600 font-medium flex items-center gap-1">
-                      <UtensilsCrossed size={12} />
-                      <span>{order.deliveryAddress}</span>
-                    </p>
-                  )}
-
-                  {order.notes && (
-                    <p className="text-xs text-gray-500 italic mt-1">{order.notes}</p>
-                  )}
+                  {/* Notes dedicated 1-line slot */}
+                  <p className="text-xs text-gray-500 italic h-4 truncate" title={order.notes || ''}>
+                    {order.notes || ''}
+                  </p>
                 </div>
 
                 {/* Status update & Print */}
-                {/* mt-auto pins the controls to the card bottom, so they line up across a row */}
-                <div className="mt-auto pt-3 border-t border-gray-100 flex items-center gap-2">
+                <div className="pt-3 border-t border-gray-100 flex items-center gap-2">
                   <div className="flex-1 min-w-0">
                     {(() => {
                       const currentStatus = (order.status || 'preparing').toLowerCase();
