@@ -566,11 +566,36 @@ export default function Orders() {
     <div className="space-y-6">
       {/* Top Header Bar */}
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-2">
-          <h2 className="text-2xl font-bold text-gray-900">Orders</h2>
-          {revalidating && (
-            <span className="w-2 h-2 rounded-full bg-brand-400 animate-pulse" title="Refreshing..." />
-          )}
+        <div className="flex items-center flex-wrap gap-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-2xl font-bold text-gray-900">Orders</h2>
+            {revalidating && (
+              <span className="w-2 h-2 rounded-full bg-brand-400 animate-pulse" title="Refreshing..." />
+            )}
+          </div>
+
+          {/* Compact Summary Cards (reflect date & search filter only, not status tab) */}
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <div className="bg-white rounded-xl shadow-2xs border border-gray-200 px-3.5 py-1.5 flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-brand-50 text-brand-500 flex items-center justify-center shrink-0">
+                <ShoppingBag size={14} />
+              </div>
+              <div className="leading-tight">
+                <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Total Orders</p>
+                <p className="text-sm font-bold text-gray-900">{fmt(summary?.totalOrders ?? counts.All ?? 0)}</p>
+              </div>
+            </div>
+
+            <div className="bg-white rounded-xl shadow-2xs border border-gray-200 px-3.5 py-1.5 flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                <Banknote size={14} />
+              </div>
+              <div className="leading-tight">
+                <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Total Amount</p>
+                <p className="text-sm font-bold text-gray-900">Rs. {fmt(summary?.totalAmount ?? 0)}</p>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div className="flex items-center gap-3">
@@ -613,49 +638,8 @@ export default function Orders() {
         </div>
       </div>
 
-      {/* Top Summary Cards (reflect date & search filter only, not status tab) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div className="bg-white rounded-xl shadow-sm p-5 border border-gray-100">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Total Orders</p>
-              <p className="text-2xl font-bold text-gray-900 mt-1">
-                {fmt(summary?.totalOrders ?? counts.All ?? 0)}
-              </p>
-            </div>
-            <div className="w-10 h-10 rounded-lg bg-brand-50 text-brand-500 flex items-center justify-center">
-              <ShoppingBag size={20} />
-            </div>
-          </div>
-          <p className="text-xs text-gray-400 mt-2">
-            {fromDate || toDate
-              ? `${fromDate || 'Start'} → ${toDate || 'Now'}`
-              : 'All time'}
-          </p>
-        </div>
-
-        <div className="bg-white rounded-xl shadow-sm p-5 border border-gray-100">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Total Amount</p>
-              <p className="text-2xl font-bold text-gray-900 mt-1">
-                Rs. {fmt(summary?.totalAmount ?? 0)}
-              </p>
-            </div>
-            <div className="w-10 h-10 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-              <Banknote size={20} />
-            </div>
-          </div>
-          <p className="text-xs text-gray-400 mt-2">
-            {fromDate || toDate
-              ? `${fromDate || 'Start'} → ${toDate || 'Now'} · excludes cancelled`
-              : 'All time · excludes cancelled'}
-          </p>
-        </div>
-      </div>
-
       {/* Tabs and Date Filter Controls */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white/40 p-1.5 rounded-2xl">
+      <div className="flex flex-col md:flex-row md:items-start justify-between gap-3 bg-white/40 p-1.5 rounded-2xl">
         {/* Status / Type Tabs */}
         <div className="flex gap-2 flex-wrap">
           {tabs.map((tab) => (
@@ -677,45 +661,45 @@ export default function Orders() {
         </div>
 
         {/* Date Filter Bar */}
-        <div className="flex flex-wrap items-center gap-1.5 bg-white p-1 rounded-xl shadow-2xs border border-gray-200 shrink-0 self-start md:self-auto">
-          <button
-            type="button"
-            onClick={() => { setFromDate(''); setToDate(''); }}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              !fromDate && !toDate
-                ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
-                : 'text-gray-500 hover:text-gray-900'
-            }`}
-          >
-            All Dates
-          </button>
-          <button
-            type="button"
-            onClick={() => { const t = getTodayStr(); setFromDate(t); setToDate(t); }}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              fromDate === getTodayStr() && toDate === getTodayStr()
-                ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
-                : 'text-gray-500 hover:text-gray-900'
-            }`}
-          >
-            Today
-          </button>
-          <button
-            type="button"
-            onClick={() => { const y = getYesterdayStr(); setFromDate(y); setToDate(y); }}
-            className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              fromDate === getYesterdayStr() && toDate === getYesterdayStr()
-                ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
-                : 'text-gray-500 hover:text-gray-900'
-            }`}
-          >
-            Yesterday
-          </button>
+        <div className="flex flex-col gap-1.5 bg-white p-1.5 rounded-xl shadow-2xs border border-gray-200 shrink-0 self-start md:self-auto">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => { setFromDate(''); setToDate(''); }}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                !fromDate && !toDate
+                  ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
+                  : 'text-gray-500 hover:text-gray-900'
+              }`}
+            >
+              All Dates
+            </button>
+            <button
+              type="button"
+              onClick={() => { const t = getTodayStr(); setFromDate(t); setToDate(t); }}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                fromDate === getTodayStr() && toDate === getTodayStr()
+                  ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
+                  : 'text-gray-500 hover:text-gray-900'
+              }`}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={() => { const y = getYesterdayStr(); setFromDate(y); setToDate(y); }}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                fromDate === getYesterdayStr() && toDate === getYesterdayStr()
+                  ? 'bg-brand-50 text-brand-600 font-bold border border-brand-200'
+                  : 'text-gray-500 hover:text-gray-900'
+              }`}
+            >
+              Yesterday
+            </button>
+          </div>
 
-          <div className="h-4 w-px bg-gray-200 mx-0.5 hidden sm:block" />
-
-          <div className="flex flex-wrap items-center gap-1.5 pl-1 pr-1.5">
-            <Calendar size={14} className="text-gray-400 shrink-0" />
+          <div className="flex items-center gap-1.5 pt-1 border-t border-gray-100 px-1">
+            <Calendar size={13} className="text-gray-400 shrink-0" />
             <label className="flex items-center gap-1 text-[11px] font-medium text-gray-400">
               <span>From</span>
               <input
@@ -743,7 +727,7 @@ export default function Orders() {
               <button
                 type="button"
                 onClick={() => { setFromDate(''); setToDate(''); }}
-                className="text-gray-400 hover:text-gray-600 p-0.5 rounded hover:bg-gray-100 ml-0.5"
+                className="text-gray-400 hover:text-gray-600 p-0.5 rounded hover:bg-gray-100 ml-auto"
                 title="Clear date filter"
               >
                 <X size={13} />
