@@ -111,6 +111,7 @@ export default function Spend() {
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState('Ingredients');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
+  const [spendDate, setSpendDate] = useState(getTodayStr);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -164,6 +165,7 @@ export default function Spend() {
     setAmount('');
     setCategory('Ingredients');
     setPaymentMethod('Cash');
+    setSpendDate(getTodayStr());
     setErrorMsg('');
     setIsModalOpen(true);
   };
@@ -189,6 +191,22 @@ export default function Spend() {
     setErrorMsg('');
 
     try {
+      const now = new Date();
+      let timestamp = now.toISOString();
+      if (spendDate) {
+        const [y, m, d] = spendDate.split('-').map(Number);
+        if (y && m && d) {
+          timestamp = new Date(
+            y,
+            m - 1,
+            d,
+            now.getHours(),
+            now.getMinutes(),
+            now.getSeconds(),
+            now.getMilliseconds()
+          ).toISOString();
+        }
+      }
       const res = await fetch('/api/spend', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -198,6 +216,7 @@ export default function Spend() {
           amount: numAmount,
           category,
           paymentMethod,
+          timestamp,
         }),
       });
 
@@ -600,22 +619,37 @@ export default function Spend() {
                 </select>
               </div>
 
-              {/* Payment Method */}
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
-                  Payment Method
-                </label>
-                <select
-                  value={paymentMethod}
-                  onChange={(e) => setPaymentMethod(e.target.value)}
-                  className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
-                >
-                  {PAYMENT_METHODS.map((pm) => (
-                    <option key={pm} value={pm}>
-                      {pm}
-                    </option>
-                  ))}
-                </select>
+              {/* Payment Method & Date */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                    Payment Method
+                  </label>
+                  <select
+                    value={paymentMethod}
+                    onChange={(e) => setPaymentMethod(e.target.value)}
+                    className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
+                  >
+                    {PAYMENT_METHODS.map((pm) => (
+                      <option key={pm} value={pm}>
+                        {pm}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                    Date
+                  </label>
+                  <input
+                    type="date"
+                    value={spendDate}
+                    onChange={(e) => setSpendDate(e.target.value)}
+                    required
+                    className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
+                  />
+                </div>
               </div>
 
               {/* Actions */}

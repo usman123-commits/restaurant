@@ -151,6 +151,7 @@ router.post('/', async (req, res) => {
       amount,
       category = 'Other',
       paymentMethod = 'Cash',
+      timestamp: clientTimestamp,
     } = req.body;
 
     if (!description || description.trim() === '') {
@@ -162,11 +163,21 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ error: 'Valid amount greater than 0 is required' });
     }
 
+    let timestamp = new Date();
+    if (clientTimestamp) {
+      const parsed = new Date(clientTimestamp);
+      if (isNaN(parsed.getTime())) {
+        return res.status(400).json({ error: 'Invalid spend date' });
+      }
+      timestamp = parsed;
+    }
+
     const spend = await Spend.create({
       description:   description.trim(),
       category:      category.trim() || 'Other',
       amount:        numAmount,
       paymentMethod: paymentMethod.trim() || 'Cash',
+      timestamp,
     });
 
     res.json({ success: true, message: 'Expense added successfully', spend });
