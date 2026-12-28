@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -9,8 +10,7 @@ import {
   Settings,
   LogOut,
   X,
-  PanelLeftClose,
-  PanelLeftOpen,
+  PanelLeft,
 } from 'lucide-react';
 
 const links = [
@@ -23,7 +23,30 @@ const links = [
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 
+function ToggleTooltip() {
+  return (
+    <span className="pointer-events-none opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 transition-all duration-150 absolute left-full top-1/2 -translate-y-1/2 ml-2.5 z-[60] whitespace-nowrap inline-flex items-center gap-2 rounded-full bg-gray-950 text-white text-xs font-medium pl-3 pr-2 py-1.5 shadow-xl border border-white/10">
+      <span>Toggle sidebar</span>
+      <kbd className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-gray-200 tracking-tight font-sans">
+        Ctrl+Shift+S
+      </kbd>
+    </span>
+  );
+}
+
 export default function Sidebar({ open, onClose, onLogout, collapsed = false, onToggleCollapse }) {
+  useEffect(() => {
+    if (!onToggleCollapse) return undefined;
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        onToggleCollapse();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onToggleCollapse]);
+
   return (
     <>
       {/* Overlay for mobile */}
@@ -41,46 +64,52 @@ export default function Sidebar({ open, onClose, onLogout, collapsed = false, on
           open ? 'translate-x-0' : '-translate-x-full'
         } lg:translate-x-0`}
       >
-        {/* Logo */}
+        {/* Logo / Collapsed Toggle */}
         <div className={`flex items-center ${collapsed ? 'lg:justify-center lg:px-3' : 'justify-between px-6'} py-5 border-b border-gray-800`}>
-          <div className="flex items-center gap-3 min-w-0">
+          {collapsed && onToggleCollapse ? (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              aria-label="Toggle sidebar"
+              className="hidden lg:flex relative group w-10 h-10 rounded-full items-center justify-center hover:bg-gray-800 transition-colors cursor-pointer"
+            >
+              <span className="w-9 h-9 rounded-lg bg-brand-500 flex items-center justify-center text-white font-bold text-lg transition-all duration-200 group-hover:opacity-0 group-hover:scale-75">
+                O
+              </span>
+              <PanelLeft
+                size={19}
+                className="absolute text-gray-200 opacity-0 scale-75 transition-all duration-200 group-hover:opacity-100 group-hover:scale-100"
+              />
+              <ToggleTooltip />
+            </button>
+          ) : null}
+
+          <div className={`flex items-center gap-3 min-w-0 ${collapsed ? 'lg:hidden' : ''}`}>
             <div className="w-9 h-9 rounded-lg bg-brand-500 flex items-center justify-center text-white font-bold text-lg shrink-0">
               O
             </div>
-            <div className={collapsed ? 'lg:hidden' : ''}>
+            <div>
               <h1 className="font-bold text-lg leading-tight">OTTO</h1>
               <p className="text-xs text-gray-400">Food on Wheels</p>
             </div>
           </div>
+
           <button onClick={onClose} className="lg:hidden text-gray-400 hover:text-white">
             <X size={20} />
           </button>
+
           {onToggleCollapse && !collapsed && (
             <button
               type="button"
               onClick={onToggleCollapse}
-              title="Collapse sidebar"
-              aria-label="Collapse sidebar"
-              className="hidden lg:flex p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
+              aria-label="Toggle sidebar"
+              className="hidden lg:flex relative group w-9 h-9 rounded-full items-center justify-center text-gray-400 hover:text-white hover:bg-gray-800 transition-colors cursor-pointer"
             >
-              <PanelLeftClose size={18} />
+              <PanelLeft size={18} />
+              <ToggleTooltip />
             </button>
           )}
         </div>
-
-        {onToggleCollapse && collapsed && (
-          <div className="hidden lg:flex justify-center pt-3">
-            <button
-              type="button"
-              onClick={onToggleCollapse}
-              title="Expand sidebar"
-              aria-label="Expand sidebar"
-              className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
-            >
-              <PanelLeftOpen size={18} />
-            </button>
-          </div>
-        )}
 
         {/* Nav links */}
         <nav className="flex-1 px-3 py-4 space-y-1">
