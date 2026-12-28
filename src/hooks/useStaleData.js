@@ -95,6 +95,7 @@ export function useStaleData(url, { pollInterval = 0, transform } = {}) {
   // attempt: 0 = the normal request; failures are retried after RETRY_DELAYS_MS.
   const fetchData = async (attempt = 0) => {
     const requestUrl = url;
+    if (!requestUrl) return;
     const stillHere = () => isMounted.current && currentUrl.current === requestUrl;
     try {
       // no-store: never let the browser turn this into a "changed since?" request that comes
@@ -138,7 +139,7 @@ export function useStaleData(url, { pollInterval = 0, transform } = {}) {
     currentUrl.current = url;
 
     // Always revalidate in background on mount
-    fetchData();
+    if (url) fetchData();
 
     // Polling: skip while the browser tab is hidden (no point refreshing a page
     // nobody sees) and catch up immediately when it becomes visible again.

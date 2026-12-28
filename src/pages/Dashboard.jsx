@@ -6,11 +6,14 @@ import {
 } from 'recharts';
 import {
   ShoppingBag, Banknote, TrendingUp, Target,
-  ChevronRight, ChevronDown, Calendar, RotateCw, ArrowRight, UtensilsCrossed
+  ChevronRight, ArrowRight, UtensilsCrossed
 } from 'lucide-react';
 import {
   useInsights, DemoBanner, PeriodTiles, Tile, SpendsChart, MostSpends, AreasTable, CustomerLists,
 } from '../components/BusinessSections';
+import DateRangeFilter, {
+  REVENUE_PERIODS, getTodayStr, shiftDateStr, spanDaysBetween, useSyncedRange,
+} from '../components/DateRangeFilter';
 import { useStaleData } from '../hooks/useStaleData';
 
 import {
@@ -38,46 +41,8 @@ function formatMonthYear(dateStr) {
   return isNaN(d) ? dateStr : d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
 }
 
-const REVENUE_PERIODS = [
-  { value: '7d', label: '7 Days', days: 6 },
-  { value: '30d', label: '30 Days', days: 29 },
-  { value: '6m', label: '6 Months', months: 6 },
-  { value: '1y', label: '1 Year', years: 1 },
-  { value: '4y', label: '4 Years', years: 4 },
-  { value: 'custom', label: 'Custom Days' },
-];
-
-function getTodayStr() {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function shiftDateStr(dateStr, periodValue, direction, customDaysCount = 14) {
-  const p = REVENUE_PERIODS.find((x) => x.value === periodValue) || REVENUE_PERIODS[0];
-  const [y, m, d] = String(dateStr || getTodayStr()).split('-').map(Number);
-  const dt = new Date(y, (m || 1) - 1, d || 1);
-  if (periodValue === 'custom') {
-    const n = Math.max(1, Math.min(3650, parseInt(customDaysCount, 10) || 1));
-    dt.setDate(dt.getDate() + direction * (n - 1));
-  } else if (p.days != null) dt.setDate(dt.getDate() + direction * p.days);
-  else if (p.months != null) dt.setMonth(dt.getMonth() + direction * p.months);
-  else if (p.years != null) dt.setFullYear(dt.getFullYear() + direction * p.years);
-  const yy = dt.getFullYear();
-  const mm = String(dt.getMonth() + 1).padStart(2, '0');
-  const dd = String(dt.getDate()).padStart(2, '0');
-  return `${yy}-${mm}-${dd}`;
-}
-
-function spanDaysBetween(fromStr, toStr) {
-  if (!fromStr || !toStr) return 30;
-  const a = new Date(fromStr);
-  const b = new Date(toStr);
-  if (isNaN(a) || isNaN(b)) return 30;
-  return Math.max(1, Math.round((b - a) / (24 * 60 * 60 * 1000)) + 1);
-}
+const analyticsUrlFor = (from, to) =>
+  `/api/analytics?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
 
 function CustomTooltip({ active, payload, label, prefix = '', suffix = '' }) {
   if (!active || !payload?.length) return null;
@@ -110,47 +75,97 @@ function CustomTooltip({ active, payload, label, prefix = '', suffix = '' }) {
 }
 
 export default function Dashboard() {
-  const [revenuePeriod, setRevenuePeriod] = useState('30d');
-  const [customDays, setCustomDays] = useState('14');
-  const [revenueTo, setRevenueTo] = useState(getTodayStr);
-  const [revenueFrom, setRevenueFrom] = useState(() => shiftDateStr(getTodayStr(), '30d', -1));
+  const [globalRange, setGlobalRange] = useState(() => {
+    const today = getTodayStr();
+    return {
+      period: '30d',
+      customDays: '14',
+      to: today,
+      from: shiftDateStr(today, '30d', -1),
+      version: 0,
+    };
+  });
+  const [globalSpinning, setGlobalSpinning] = useState(false);
 
   const handlePeriodChange = (nextPeriod) => {
-    setRevenuePeriod(nextPeriod);
-    setRevenueFrom(shiftDateStr(revenueTo, nextPeriod, -1, customDays));
+    setGlobalRange((prev) => ({
+      ...prev,
+      period: nextPeriod,
+      from: shiftDateStr(prev.to, nextPeriod, -1, prev.customDays),
+      version: prev.version + 1,
+    }));
   };
 
   const handleCustomDaysChange = (val) => {
-    setCustomDays(val);
     const n = parseInt(val, 10);
-    if (n > 0) {
-      setRevenueFrom(shiftDateStr(revenueTo, 'custom', -1, n));
-    }
+    setGlobalRange((prev) => ({
+      ...prev,
+      customDays: val,
+      from: n > 0 ? shiftDateStr(prev.to, 'custom', -1, n) : prev.from,
+      version: prev.version + 1,
+    }));
   };
 
   const handleFromChange = (nextFrom) => {
     if (!nextFrom) return;
-    setRevenueFrom(nextFrom);
-    setRevenueTo(shiftDateStr(nextFrom, revenuePeriod, 1, customDays));
+    setGlobalRange((prev) => ({
+      ...prev,
+      from: nextFrom,
+      to: shiftDateStr(nextFrom, prev.period, 1, prev.customDays),
+      version: prev.version + 1,
+    }));
   };
 
   const handleToChange = (nextTo) => {
     if (!nextTo) return;
-    setRevenueTo(nextTo);
-    setRevenueFrom(shiftDateStr(nextTo, revenuePeriod, -1, customDays));
+    setGlobalRange((prev) => ({
+      ...prev,
+      to: nextTo,
+      from: shiftDateStr(nextTo, prev.period, -1, prev.customDays),
+      version: prev.version + 1,
+    }));
   };
 
-  const analyticsUrl = `/api/analytics?from=${encodeURIComponent(revenueFrom)}&to=${encodeURIComponent(revenueTo)}`;
-  const { data, revalidating, isPlaceholder: analyticsLoading, failed, revalidate } = useStaleData(analyticsUrl);
-  const ins = useInsights(revenueFrom, revenueTo);
+  const { data, revalidating, isPlaceholder: analyticsLoading, failed, revalidate } = useStaleData(
+    analyticsUrlFor(globalRange.from, globalRange.to)
+  );
+  const ins = useInsights(globalRange.from, globalRange.to);
 
   const handleRefreshToToday = () => {
     const today = getTodayStr();
-    setRevenueTo(today);
-    setRevenueFrom(shiftDateStr(today, revenuePeriod, -1, customDays));
+    setGlobalRange((prev) => ({
+      ...prev,
+      to: today,
+      from: shiftDateStr(today, prev.period, -1, prev.customDays),
+      version: prev.version + 1,
+    }));
+    setGlobalSpinning(true);
+    setTimeout(() => setGlobalSpinning(false), 600);
     revalidate();
     ins.revalidate();
   };
+
+  // Independent per-card filters (each syncs to globalRange whenever globalRange updates)
+  const revFilter = useSyncedRange(globalRange);
+  const revOverride = useStaleData(revFilter.isOverridden ? analyticsUrlFor(revFilter.from, revFilter.to) : null);
+
+  const spendsFilter = useSyncedRange(globalRange);
+  const spendsOverride = useInsights(spendsFilter.from, spendsFilter.to, spendsFilter.isOverridden);
+
+  const hourFilter = useSyncedRange(globalRange);
+  const hourOverride = useStaleData(hourFilter.isOverridden ? analyticsUrlFor(hourFilter.from, hourFilter.to) : null);
+
+  const itemsFilter = useSyncedRange(globalRange);
+  const itemsOverride = useStaleData(itemsFilter.isOverridden ? analyticsUrlFor(itemsFilter.from, itemsFilter.to) : null);
+
+  const mostSpendsFilter = useSyncedRange(globalRange);
+  const mostSpendsOverride = useInsights(mostSpendsFilter.from, mostSpendsFilter.to, mostSpendsFilter.isOverridden);
+
+  const areasFilter = useSyncedRange(globalRange);
+  const areasOverride = useInsights(areasFilter.from, areasFilter.to, areasFilter.isOverridden);
+
+  const topCustFilter = useSyncedRange(globalRange);
+  const topCustOverride = useInsights(topCustFilter.from, topCustFilter.to, topCustFilter.isOverridden);
 
   // Only block render if we have absolutely no data yet (very first ever load)
   if (!data && revalidating) {
@@ -178,28 +193,39 @@ export default function Dashboard() {
     totalRevenue = 0,
     avgOrderValue = 0,
     conversionRate,
-    ordersByDay = [],
-    revenueSeries,
-    revenueBucket = 'day',
-    topItems = [],
-    ordersByHour = [],
   } = data;
 
-  const activeSeries = Array.isArray(revenueSeries) && revenueSeries.length > 0 ? revenueSeries : ordersByDay;
-  const revenueData = activeSeries.map((d) => ({
+  const revSource = (revFilter.isOverridden ? revOverride.data : null) || data;
+  const revBucket = revSource.revenueBucket || 'day';
+  const rawRevSeries = Array.isArray(revSource.revenueSeries) && revSource.revenueSeries.length > 0
+    ? revSource.revenueSeries
+    : (revSource.ordersByDay || []);
+  const revenueData = rawRevSeries.map((d) => ({
     ...d,
     day: d.day || formatDayName(d.date),
-    shortDate: d.shortDate || (revenueBucket === 'month' ? formatMonthYear(d.date) : formatShortDate(d.date)),
+    shortDate: d.shortDate || (revBucket === 'month' ? formatMonthYear(d.date) : formatShortDate(d.date)),
   }));
-  const activePeriodLabel = revenuePeriod === 'custom'
-    ? `${Math.max(1, parseInt(customDays, 10) || 1)} Days`
-    : (REVENUE_PERIODS.find((p) => p.value === revenuePeriod)?.label || '30 Days');
+  const revPeriodLabel = revFilter.period === 'custom'
+    ? `${Math.max(1, parseInt(revFilter.customDays, 10) || 1)} Days`
+    : (REVENUE_PERIODS.find((p) => p.value === revFilter.period)?.label || '30 Days');
   const revenueGraphTotal = revenueData.reduce((s, d) => s + (Number(d.revenue) || 0), 0);
-  const totalSpanDays = spanDaysBetween(revenueFrom, revenueTo);
 
-  // Max count for all 24 hours opacity calculations
+  const globalPeriodLabel = globalRange.period === 'custom'
+    ? `${Math.max(1, parseInt(globalRange.customDays, 10) || 1)} Days`
+    : (REVENUE_PERIODS.find((p) => p.value === globalRange.period)?.label || '30 Days');
+
+  const hourSource = (hourFilter.isOverridden ? hourOverride.data : null) || data;
+  const ordersByHour = hourSource.ordersByHour || [];
   const maxHourCount = Math.max(...ordersByHour.map((h) => h.count || 0), 1);
   const busiestHour = ordersByHour.findIndex((h) => (h.count || 0) === maxHourCount);
+
+  const itemsSource = (itemsFilter.isOverridden ? itemsOverride.data : null) || data;
+  const topItems = itemsSource.topItems || [];
+
+  const spendsData = (spendsFilter.isOverridden ? spendsOverride.data : null) || ins.data;
+  const mostSpendsData = (mostSpendsFilter.isOverridden ? mostSpendsOverride.data : null) || ins.data;
+  const areasData = (areasFilter.isOverridden ? areasOverride.data : null) || ins.data;
+  const topCustData = (topCustFilter.isOverridden ? topCustOverride.data : null) || ins.data;
 
   return (
     <div className="space-y-6">
@@ -213,79 +239,23 @@ export default function Dashboard() {
             )}
           </h2>
           <p className="text-xs text-gray-500 mt-0.5">
-            Charts, areas and customers: {revenueFrom} to {revenueTo} ({activePeriodLabel})
+            Charts, areas and customers: {globalRange.from} to {globalRange.to} ({globalPeriodLabel})
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Period Dropdown */}
-          <div className="relative">
-            <select
-              value={revenuePeriod}
-              onChange={(e) => handlePeriodChange(e.target.value)}
-              aria-label="Time period"
-              className="appearance-none bg-white hover:bg-gray-50 border border-gray-200 rounded-xl pl-3.5 pr-9 py-2 text-xs font-semibold text-gray-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-brand-500 cursor-pointer transition-colors"
-            >
-              {REVENUE_PERIODS.map((p) => (
-                <option key={p.value} value={p.value}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-          </div>
-
-          {/* Manual Days Input when Custom Days is selected */}
-          {revenuePeriod === 'custom' && (
-            <label className="flex items-center gap-1.5 bg-white border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs shadow-2xs">
-              <input
-                type="number"
-                min="1"
-                max="3650"
-                value={customDays}
-                onChange={(e) => handleCustomDaysChange(e.target.value)}
-                aria-label="Number of days"
-                className="w-14 font-semibold text-gray-800 bg-transparent focus:outline-none text-center"
-              />
-              <span className="text-gray-400 font-medium">days</span>
-            </label>
-          )}
-
-          {/* Auto-synced From / To Date Pickers */}
-          <div className="flex flex-wrap items-center gap-1.5 bg-white border border-gray-200 rounded-xl px-2.5 py-1.5 shadow-2xs">
-            <Calendar size={13} className="text-gray-400 shrink-0" />
-            <label className="flex items-center gap-1 text-[11px] font-medium text-gray-400">
-              <span>From</span>
-              <input
-                type="date"
-                value={revenueFrom}
-                onChange={(e) => handleFromChange(e.target.value)}
-                className="text-xs font-medium text-gray-700 bg-transparent focus:outline-none cursor-pointer"
-              />
-            </label>
-            <span className="text-gray-300 text-xs">–</span>
-            <label className="flex items-center gap-1 text-[11px] font-medium text-gray-400">
-              <span>To</span>
-              <input
-                type="date"
-                value={revenueTo}
-                onChange={(e) => handleToChange(e.target.value)}
-                className="text-xs font-medium text-gray-700 bg-transparent focus:outline-none cursor-pointer"
-              />
-            </label>
-          </div>
-
-          {/* Refresh button: resets "To" to today and refreshes data */}
-          <button
-            type="button"
-            onClick={handleRefreshToToday}
-            title="Refresh and set To date to today"
-            aria-label="Refresh and set To date to today"
-            className="p-2 rounded-xl bg-white hover:bg-gray-50 border border-gray-200 text-gray-600 hover:text-brand-600 shadow-2xs transition-colors"
-          >
-            <RotateCw size={15} className={(analyticsLoading || ins.isPlaceholder) ? 'animate-spin' : ''} />
-          </button>
-        </div>
+        <DateRangeFilter
+          period={globalRange.period}
+          customDays={globalRange.customDays}
+          from={globalRange.from}
+          to={globalRange.to}
+          onPeriodChange={handlePeriodChange}
+          onCustomDaysChange={handleCustomDaysChange}
+          onFromChange={handleFromChange}
+          onToChange={handleToChange}
+          onRefresh={handleRefreshToToday}
+          spinning={globalSpinning}
+          loading={analyticsLoading || ins.isPlaceholder}
+        />
       </div>
 
       {(failed || ins.failed) && (
@@ -316,16 +286,31 @@ export default function Dashboard() {
           <div>
             <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
               Revenue Trends
-              {analyticsLoading && (
+              {(analyticsLoading || revOverride.isPlaceholder) && (
                 <span className="w-2 h-2 rounded-full bg-brand-400 animate-pulse" title="Updating chart..." />
               )}
             </h3>
             <p className="text-xs text-gray-400 font-medium mt-0.5">
-              {activePeriodLabel} · {revenueBucket === 'month' ? 'Monthly breakdown' : 'Daily breakdown'} ({revenueFrom} to {revenueTo})
+              {revPeriodLabel} · {revBucket === 'month' ? 'Monthly breakdown' : 'Daily breakdown'} ({revFilter.from} to {revFilter.to})
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-2.5">
+            <DateRangeFilter
+              compact
+              period={revFilter.period}
+              customDays={revFilter.customDays}
+              from={revFilter.from}
+              to={revFilter.to}
+              onPeriodChange={revFilter.setPeriod}
+              onCustomDaysChange={revFilter.setCustomDays}
+              onFromChange={revFilter.setFrom}
+              onToChange={revFilter.setTo}
+              onRefresh={() => revFilter.triggerRefresh(revFilter.isOverridden ? revOverride.revalidate : revalidate)}
+              spinning={revFilter.spinning}
+              loading={revOverride.isPlaceholder}
+            />
+
             <div className="px-3 py-1.5 rounded-xl bg-orange-50 border border-orange-100 text-xs font-semibold text-brand-700 tabular-nums">
               Total: Rs. {fmt(Math.round(revenueGraphTotal))}
             </div>
@@ -341,10 +326,10 @@ export default function Dashboard() {
         </div>
 
         {revenueData.length > 0 ? (
-          <div className={`w-full h-72 sm:h-80 transition-opacity duration-150 ${analyticsLoading ? 'opacity-60' : ''}`}>
+          <div className={`w-full h-72 sm:h-80 transition-opacity duration-150 ${(analyticsLoading || revOverride.isPlaceholder) ? 'opacity-60' : ''}`}>
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart
-                key={`${revenuePeriod}-${revenueFrom}-${revenueTo}`}
+                key={`${revFilter.period}-${revFilter.from}-${revFilter.to}`}
                 data={revenueData}
                 margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
               >
@@ -359,9 +344,9 @@ export default function Dashboard() {
                 <XAxis
                   dataKey="date"
                   tickFormatter={(val) =>
-                    revenueBucket === 'month'
+                    revBucket === 'month'
                       ? formatMonthYear(val)
-                      : (revenuePeriod === '7d' ? formatDayName(val) : formatShortDate(val))
+                      : (revFilter.period === '7d' ? formatDayName(val) : formatShortDate(val))
                   }
                   interval={revenueData.length <= 10 ? 0 : Math.max(0, Math.floor(revenueData.length / 8) - 1)}
                   tickLine={false}
@@ -393,12 +378,36 @@ export default function Dashboard() {
       </div>
 
       {/* Spends graph */}
-      {ins.data ? <SpendsChart key={`${revenueFrom}-${revenueTo}`} series={ins.data.spendSeries} days={totalSpanDays} fromDate={revenueFrom} toDate={revenueTo} /> : <ChartCardSkeleton title="Spends" />}
+      {spendsData ? (
+        <SpendsChart
+          key={`${spendsFilter.from}-${spendsFilter.to}`}
+          series={spendsData.spendSeries}
+          days={spanDaysBetween(spendsFilter.from, spendsFilter.to)}
+          fromDate={spendsFilter.from}
+          toDate={spendsFilter.to}
+          filterBar={
+            <DateRangeFilter
+              compact
+              period={spendsFilter.period}
+              customDays={spendsFilter.customDays}
+              from={spendsFilter.from}
+              to={spendsFilter.to}
+              onPeriodChange={spendsFilter.setPeriod}
+              onCustomDaysChange={spendsFilter.setCustomDays}
+              onFromChange={spendsFilter.setFrom}
+              onToChange={spendsFilter.setTo}
+              onRefresh={() => spendsFilter.triggerRefresh(spendsFilter.isOverridden ? spendsOverride.revalidate : ins.revalidate)}
+              spinning={spendsFilter.spinning}
+              loading={spendsOverride.isPlaceholder}
+            />
+          }
+        />
+      ) : <ChartCardSkeleton title="Spends" />}
 
         {/* Orders by Hour of Day Card (All 24 Hours) */}
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between mb-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
               <div>
                 <h3 className="text-lg font-bold text-gray-900">Orders by Hour</h3>
                 <p className="text-xs text-gray-400 font-medium mt-0.5">
@@ -406,6 +415,20 @@ export default function Dashboard() {
                   {busiestHour >= 0 && ordersByHour[busiestHour]?.count > 0 && ` · busiest: ${ordersByHour[busiestHour].label} (${ordersByHour[busiestHour].count} orders)`}
                 </p>
               </div>
+              <DateRangeFilter
+                compact
+                period={hourFilter.period}
+                customDays={hourFilter.customDays}
+                from={hourFilter.from}
+                to={hourFilter.to}
+                onPeriodChange={hourFilter.setPeriod}
+                onCustomDaysChange={hourFilter.setCustomDays}
+                onFromChange={hourFilter.setFrom}
+                onToChange={hourFilter.setTo}
+                onRefresh={() => hourFilter.triggerRefresh(hourFilter.isOverridden ? hourOverride.revalidate : revalidate)}
+                spinning={hourFilter.spinning}
+                loading={hourOverride.isPlaceholder}
+              />
             </div>
 
             {ordersByHour.length > 0 ? (
@@ -464,11 +487,25 @@ export default function Dashboard() {
         {/* Top Menu Items List */}
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between mb-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
               <div>
                 <h3 className="text-lg font-bold text-gray-900">Top Menu Items</h3>
                 <p className="text-xs text-gray-400 font-medium mt-0.5">Most ordered dishes</p>
               </div>
+              <DateRangeFilter
+                compact
+                period={itemsFilter.period}
+                customDays={itemsFilter.customDays}
+                from={itemsFilter.from}
+                to={itemsFilter.to}
+                onPeriodChange={itemsFilter.setPeriod}
+                onCustomDaysChange={itemsFilter.setCustomDays}
+                onFromChange={itemsFilter.setFrom}
+                onToChange={itemsFilter.setTo}
+                onRefresh={() => itemsFilter.triggerRefresh(itemsFilter.isOverridden ? itemsOverride.revalidate : revalidate)}
+                spinning={itemsFilter.spinning}
+                loading={itemsOverride.isPlaceholder}
+              />
             </div>
 
             {topItems.length > 0 ? (
@@ -524,15 +561,73 @@ export default function Dashboard() {
             </Link>
           </div>
         </div>
-        {ins.data
-          ? <MostSpends categories={ins.data.spendCategories} total={ins.data.money.totals.spends} />
+        {mostSpendsData
+          ? (
+            <MostSpends
+              categories={mostSpendsData.spendCategories}
+              total={mostSpendsData.money.totals.spends}
+              filterBar={
+                <DateRangeFilter
+                  compact
+                  period={mostSpendsFilter.period}
+                  customDays={mostSpendsFilter.customDays}
+                  from={mostSpendsFilter.from}
+                  to={mostSpendsFilter.to}
+                  onPeriodChange={mostSpendsFilter.setPeriod}
+                  onCustomDaysChange={mostSpendsFilter.setCustomDays}
+                  onFromChange={mostSpendsFilter.setFrom}
+                  onToChange={mostSpendsFilter.setTo}
+                  onRefresh={() => mostSpendsFilter.triggerRefresh(mostSpendsFilter.isOverridden ? mostSpendsOverride.revalidate : ins.revalidate)}
+                  spinning={mostSpendsFilter.spinning}
+                  loading={mostSpendsOverride.isPlaceholder}
+                />
+              }
+            />
+          )
           : <ListCardSkeleton title="Most spends" />}
       </div>
 
       {ins.data ? (
         <>
-          <AreasTable areas={ins.data.areas} />
-          <CustomerLists c={ins.data.customers} />
+          <AreasTable
+            areas={(areasData || ins.data).areas}
+            filterBar={
+              <DateRangeFilter
+                compact
+                period={areasFilter.period}
+                customDays={areasFilter.customDays}
+                from={areasFilter.from}
+                to={areasFilter.to}
+                onPeriodChange={areasFilter.setPeriod}
+                onCustomDaysChange={areasFilter.setCustomDays}
+                onFromChange={areasFilter.setFrom}
+                onToChange={areasFilter.setTo}
+                onRefresh={() => areasFilter.triggerRefresh(areasFilter.isOverridden ? areasOverride.revalidate : ins.revalidate)}
+                spinning={areasFilter.spinning}
+                loading={areasOverride.isPlaceholder}
+              />
+            }
+          />
+          <CustomerLists
+            c={ins.data.customers}
+            topCustomers={(topCustData || ins.data).customers.top}
+            topFilterBar={
+              <DateRangeFilter
+                compact
+                period={topCustFilter.period}
+                customDays={topCustFilter.customDays}
+                from={topCustFilter.from}
+                to={topCustFilter.to}
+                onPeriodChange={topCustFilter.setPeriod}
+                onCustomDaysChange={topCustFilter.setCustomDays}
+                onFromChange={topCustFilter.setFrom}
+                onToChange={topCustFilter.setTo}
+                onRefresh={() => topCustFilter.triggerRefresh(topCustFilter.isOverridden ? topCustOverride.revalidate : ins.revalidate)}
+                spinning={topCustFilter.spinning}
+                loading={topCustOverride.isPlaceholder}
+              />
+            }
+          />
         </>
       ) : ins.failed ? null : !ins.error && (
         <>

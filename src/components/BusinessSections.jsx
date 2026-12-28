@@ -132,7 +132,7 @@ function HighlightDot({ cx, cy, payload, labelled, edge }) {
   );
 }
 
-export function SpendsChart({ series, days, fromDate, toDate }) {
+export function SpendsChart({ series, days, fromDate, toDate, filterBar }) {
   const [view, setView] = useState(Number(days) <= 14 ? 'daily' : 'weekly');
   const [picked, setPicked] = useState(null);
   const rows = series[view];
@@ -150,7 +150,8 @@ export function SpendsChart({ series, days, fromDate, toDate }) {
       title="Spends"
       subtitle={`${view === 'weekly' ? 'Per week' : 'Per day'} · dotted line = average ${rs(avg)}${fromDate && toDate ? ` · ${fromDate} to ${toDate}` : ''}`}
       right={
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-end gap-2.5">
+          {filterBar}
           <div className="px-3 py-1.5 rounded-xl bg-red-50 border border-red-100 text-xs font-semibold text-red-700 tabular-nums">
             Total: {rs(totalAmount)}
           </div>
@@ -211,10 +212,10 @@ export function SpendsChart({ series, days, fromDate, toDate }) {
   );
 }
 
-export function MostSpends({ categories, total }) {
+export function MostSpends({ categories, total, filterBar }) {
   const max = Math.max(...categories.map((c) => c.amount), 1);
   return (
-    <Card title="Most spends" subtitle="By category, biggest first" className="flex flex-col">
+    <Card title="Most spends" subtitle="By category, biggest first" right={filterBar} className="flex flex-col">
       {categories.length ? (
         <ul className="space-y-4 flex-1">
           {categories.slice(0, 8).map((c, i) => (
@@ -248,11 +249,11 @@ export function MostSpends({ categories, total }) {
 
 // ---------- Delivery areas ----------
 
-export function AreasTable({ areas }) {
+export function AreasTable({ areas, filterBar }) {
   const max = Math.max(...areas.map((a) => a.revenue), 1);
   const total = areas.reduce((t, a) => ({ orders: t.orders + a.orders, revenue: t.revenue + a.revenue, deliveryCharges: t.deliveryCharges + a.deliveryCharges }), { orders: 0, revenue: 0, deliveryCharges: 0 });
   return (
-    <Card title="Delivery areas" subtitle="WhatsApp + On Call · dine-in has no area · sorted by revenue">
+    <Card title="Delivery areas" subtitle="WhatsApp + On Call · dine-in has no area · sorted by revenue" right={filterBar}>
       {areas.length === 0 ? <EmptyState icon={MapPin} text="No delivery orders in this period." /> : (
         <div className="overflow-x-auto -mx-5 sm:mx-0">
           <table className="w-full min-w-[560px] text-sm">
@@ -326,14 +327,15 @@ function PersonRow({ p, rank, right, detail }) {
   );
 }
 
-export function CustomerLists({ c }) {
+export function CustomerLists({ c, topCustomers, topFilterBar }) {
   const [all, setAll] = useState(false);
-  const top = all ? c.top : c.top.slice(0, 5);
+  const topList = topCustomers ?? c.top;
+  const top = all ? topList : topList.slice(0, 5);
   return (
     <div className="space-y-4">
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Top customers" subtitle="Most spent in this period">
-          {c.top.length ? (
+        <Card title="Top customers" subtitle="Most spent in this period" right={topFilterBar}>
+          {topList.length ? (
             <>
               <ul className="divide-y divide-gray-50 -my-3">
                 {top.map((p, i) => (
@@ -341,10 +343,10 @@ export function CustomerLists({ c }) {
                     right={<span className="text-sm font-bold text-gray-900 tabular-nums whitespace-nowrap">{rs(p.spend)}</span>} />
                 ))}
               </ul>
-              {c.top.length > 5 && (
+              {topList.length > 5 && (
                 <button type="button" onClick={() => setAll((v) => !v)}
                   className="mt-4 w-full py-2.5 rounded-xl border border-gray-200 text-sm font-semibold text-gray-700 hover:bg-gray-50 transition-colors">
-                  {all ? 'Show top 5' : `Show all ${c.top.length}`}
+                  {all ? 'Show top 5' : `Show all ${topList.length}`}
                 </button>
               )}
             </>
@@ -376,18 +378,21 @@ function EmptyState({ icon: Icon, text, action }) {
 }
 
 // The period's data (spends, areas, customers), from /api/insights.
-export function useInsights(fromDate, toDate) {
-  let url = '/api/insights?days=30';
-  if (fromDate && toDate) {
-    const [fy, fm, fd] = String(fromDate).split('-').map(Number);
-    const [ty, tm, td] = String(toDate).split('-').map(Number);
-    if (fy && fm && fd && ty && tm && td) {
-      const fromIso = new Date(fy, fm - 1, fd).toISOString();
-      const toIso = new Date(ty, tm - 1, td + 1).toISOString();
-      url = `/api/insights?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`;
+export function useInsights(fromDate, toDate, enabled = true) {
+  let url = null;
+  if (enabled) {
+    url = '/api/insights?days=30';
+    if (fromDate && toDate) {
+      const [fy, fm, fd] = String(fromDate).split('-').map(Number);
+      const [ty, tm, td] = String(toDate).split('-').map(Number);
+      if (fy && fm && fd && ty && tm && td) {
+        const fromIso = new Date(fy, fm - 1, fd).toISOString();
+        const toIso = new Date(ty, tm - 1, td + 1).toISOString();
+        url = `/api/insights?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`;
+      }
+    } else if (fromDate) {
+      url = `/api/insights?days=${fromDate}`;
     }
-  } else if (fromDate) {
-    url = `/api/insights?days=${fromDate}`;
   }
   const { data, isPlaceholder, failed, revalidate } = useStaleData(url);
   const range = data?.range ? { from: new Date(data.range.from), now: new Date(data.range.to) } : {};

@@ -35,6 +35,7 @@ export default function App() {
   // With the hint we start as true and let the check correct us.
   const [authenticated, setAuthenticatedState] = useState(() => (readHint() ? true : null));
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   const setAuthenticated = (value) => {
     writeHint(value === true);
@@ -69,6 +70,8 @@ export default function App() {
       <Sidebar
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         onLogout={() => {
           fetch('/api/logout', { method: 'POST', credentials: 'include' }).then(() =>
             setAuthenticated(false)
@@ -86,8 +89,8 @@ export default function App() {
         </svg>
       </button>
 
-      <main className="flex-1 overflow-auto lg:ml-64">
-        <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto">
+      <main className={`flex-1 overflow-auto transition-all duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-64'}`}>
+        <div className="p-4 sm:p-6 lg:p-8 max-w-[1600px] mx-auto">
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/insights" element={<Navigate to="/" replace />} />
