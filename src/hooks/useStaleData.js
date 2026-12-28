@@ -163,9 +163,9 @@ export function useStaleData(url, { pollInterval = 0, transform } = {}) {
   }, [url, pollInterval]);
 
   // failed: the request failed (after the retries) -- data may still hold an older copy
-  const failed = failedUrl === url;
-  const isPlaceholder = shown.url !== url && shown.data != null;
-  const revalidating = shown.data == null && settledUrl !== url;
+  const failed = Boolean(url) && failedUrl === url;
+  const isPlaceholder = Boolean(url) && shown.url !== url && shown.data != null;
+  const revalidating = Boolean(url) && shown.data == null && settledUrl !== url;
   const revalidate = () => fetchData(0);
   return { data: shown.data, revalidating, isPlaceholder, failed, revalidate };
 }

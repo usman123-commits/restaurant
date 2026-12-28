@@ -308,7 +308,7 @@ export default function Dashboard() {
               onToChange={revFilter.setTo}
               onRefresh={() => revFilter.triggerRefresh(revFilter.isOverridden ? revOverride.revalidate : revalidate)}
               spinning={revFilter.spinning}
-              loading={revOverride.isPlaceholder}
+              loading={revFilter.isOverridden && revOverride.isPlaceholder}
             />
 
             <div className="px-3 py-1.5 rounded-xl bg-orange-50 border border-orange-100 text-xs font-semibold text-brand-700 tabular-nums">
@@ -398,7 +398,7 @@ export default function Dashboard() {
               onToChange={spendsFilter.setTo}
               onRefresh={() => spendsFilter.triggerRefresh(spendsFilter.isOverridden ? spendsOverride.revalidate : ins.revalidate)}
               spinning={spendsFilter.spinning}
-              loading={spendsOverride.isPlaceholder}
+              loading={spendsFilter.isOverridden && spendsOverride.isPlaceholder}
             />
           }
         />
@@ -427,7 +427,7 @@ export default function Dashboard() {
                 onToChange={hourFilter.setTo}
                 onRefresh={() => hourFilter.triggerRefresh(hourFilter.isOverridden ? hourOverride.revalidate : revalidate)}
                 spinning={hourFilter.spinning}
-                loading={hourOverride.isPlaceholder}
+                loading={hourFilter.isOverridden && hourOverride.isPlaceholder}
               />
             </div>
 
@@ -504,7 +504,7 @@ export default function Dashboard() {
                 onToChange={itemsFilter.setTo}
                 onRefresh={() => itemsFilter.triggerRefresh(itemsFilter.isOverridden ? itemsOverride.revalidate : revalidate)}
                 spinning={itemsFilter.spinning}
-                loading={itemsOverride.isPlaceholder}
+                loading={itemsFilter.isOverridden && itemsOverride.isPlaceholder}
               />
             </div>
 
@@ -579,7 +579,7 @@ export default function Dashboard() {
                   onToChange={mostSpendsFilter.setTo}
                   onRefresh={() => mostSpendsFilter.triggerRefresh(mostSpendsFilter.isOverridden ? mostSpendsOverride.revalidate : ins.revalidate)}
                   spinning={mostSpendsFilter.spinning}
-                  loading={mostSpendsOverride.isPlaceholder}
+                  loading={mostSpendsFilter.isOverridden && mostSpendsOverride.isPlaceholder}
                 />
               }
             />
@@ -604,7 +604,7 @@ export default function Dashboard() {
                 onToChange={areasFilter.setTo}
                 onRefresh={() => areasFilter.triggerRefresh(areasFilter.isOverridden ? areasOverride.revalidate : ins.revalidate)}
                 spinning={areasFilter.spinning}
-                loading={areasOverride.isPlaceholder}
+                loading={areasFilter.isOverridden && areasOverride.isPlaceholder}
               />
             }
           />
@@ -624,7 +624,7 @@ export default function Dashboard() {
                 onToChange={topCustFilter.setTo}
                 onRefresh={() => topCustFilter.triggerRefresh(topCustFilter.isOverridden ? topCustOverride.revalidate : ins.revalidate)}
                 spinning={topCustFilter.spinning}
-                loading={topCustOverride.isPlaceholder}
+                loading={topCustFilter.isOverridden && topCustOverride.isPlaceholder}
               />
             }
           />
