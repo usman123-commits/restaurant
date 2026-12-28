@@ -6,10 +6,10 @@ import {
 } from 'recharts';
 import {
   ShoppingBag, Banknote, TrendingUp, Target,
-  ChevronRight, ChevronDown, Calendar, ArrowRight, UtensilsCrossed
+  ChevronRight, ChevronDown, Calendar, RotateCw, ArrowRight, UtensilsCrossed
 } from 'lucide-react';
 import {
-  useInsights, DemoBanner, PeriodTiles, Tile, Segmented, RANGES, SpendsChart, MostSpends, AreasTable, CustomerLists,
+  useInsights, DemoBanner, PeriodTiles, Tile, SpendsChart, MostSpends, AreasTable, CustomerLists,
 } from '../components/BusinessSections';
 import { useStaleData } from '../hooks/useStaleData';
 
@@ -44,6 +44,7 @@ const REVENUE_PERIODS = [
   { value: '6m', label: '6 Months', months: 6 },
   { value: '1y', label: '1 Year', years: 1 },
   { value: '4y', label: '4 Years', years: 4 },
+  { value: 'custom', label: 'Custom Days' },
 ];
 
 function getTodayStr() {
@@ -54,17 +55,28 @@ function getTodayStr() {
   return `${y}-${m}-${day}`;
 }
 
-function shiftDateStr(dateStr, periodValue, direction) {
+function shiftDateStr(dateStr, periodValue, direction, customDaysCount = 14) {
   const p = REVENUE_PERIODS.find((x) => x.value === periodValue) || REVENUE_PERIODS[0];
   const [y, m, d] = String(dateStr || getTodayStr()).split('-').map(Number);
   const dt = new Date(y, (m || 1) - 1, d || 1);
-  if (p.days != null) dt.setDate(dt.getDate() + direction * p.days);
+  if (periodValue === 'custom') {
+    const n = Math.max(1, Math.min(3650, parseInt(customDaysCount, 10) || 1));
+    dt.setDate(dt.getDate() + direction * (n - 1));
+  } else if (p.days != null) dt.setDate(dt.getDate() + direction * p.days);
   else if (p.months != null) dt.setMonth(dt.getMonth() + direction * p.months);
   else if (p.years != null) dt.setFullYear(dt.getFullYear() + direction * p.years);
   const yy = dt.getFullYear();
   const mm = String(dt.getMonth() + 1).padStart(2, '0');
   const dd = String(dt.getDate()).padStart(2, '0');
   return `${yy}-${mm}-${dd}`;
+}
+
+function spanDaysBetween(fromStr, toStr) {
+  if (!fromStr || !toStr) return 30;
+  const a = new Date(fromStr);
+  const b = new Date(toStr);
+  if (isNaN(a) || isNaN(b)) return 30;
+  return Math.max(1, Math.round((b - a) / (24 * 60 * 60 * 1000)) + 1);
 }
 
 function CustomTooltip({ active, payload, label, prefix = '', suffix = '' }) {
@@ -98,32 +110,47 @@ function CustomTooltip({ active, payload, label, prefix = '', suffix = '' }) {
 }
 
 export default function Dashboard() {
-  const [revenuePeriod, setRevenuePeriod] = useState('7d');
+  const [revenuePeriod, setRevenuePeriod] = useState('30d');
+  const [customDays, setCustomDays] = useState('14');
   const [revenueTo, setRevenueTo] = useState(getTodayStr);
-  const [revenueFrom, setRevenueFrom] = useState(() => shiftDateStr(getTodayStr(), '7d', -1));
+  const [revenueFrom, setRevenueFrom] = useState(() => shiftDateStr(getTodayStr(), '30d', -1));
 
   const handlePeriodChange = (nextPeriod) => {
     setRevenuePeriod(nextPeriod);
-    setRevenueFrom(shiftDateStr(revenueTo, nextPeriod, -1));
+    setRevenueFrom(shiftDateStr(revenueTo, nextPeriod, -1, customDays));
+  };
+
+  const handleCustomDaysChange = (val) => {
+    setCustomDays(val);
+    const n = parseInt(val, 10);
+    if (n > 0) {
+      setRevenueFrom(shiftDateStr(revenueTo, 'custom', -1, n));
+    }
   };
 
   const handleFromChange = (nextFrom) => {
     if (!nextFrom) return;
     setRevenueFrom(nextFrom);
-    setRevenueTo(shiftDateStr(nextFrom, revenuePeriod, 1));
+    setRevenueTo(shiftDateStr(nextFrom, revenuePeriod, 1, customDays));
   };
 
   const handleToChange = (nextTo) => {
     if (!nextTo) return;
     setRevenueTo(nextTo);
-    setRevenueFrom(shiftDateStr(nextTo, revenuePeriod, -1));
+    setRevenueFrom(shiftDateStr(nextTo, revenuePeriod, -1, customDays));
   };
 
   const analyticsUrl = `/api/analytics?from=${encodeURIComponent(revenueFrom)}&to=${encodeURIComponent(revenueTo)}`;
   const { data, revalidating, isPlaceholder: analyticsLoading, failed, revalidate } = useStaleData(analyticsUrl);
-  // spends, delivery areas and customers for the chosen period (7 / 30 / 90 days)
-  const [days, setDays] = useState('30');
-  const ins = useInsights(days);
+  const ins = useInsights(revenueFrom, revenueTo);
+
+  const handleRefreshToToday = () => {
+    const today = getTodayStr();
+    setRevenueTo(today);
+    setRevenueFrom(shiftDateStr(today, revenuePeriod, -1, customDays));
+    revalidate();
+    ins.revalidate();
+  };
 
   // Only block render if we have absolutely no data yet (very first ever load)
   if (!data && revalidating) {
@@ -164,7 +191,11 @@ export default function Dashboard() {
     day: d.day || formatDayName(d.date),
     shortDate: d.shortDate || (revenueBucket === 'month' ? formatMonthYear(d.date) : formatShortDate(d.date)),
   }));
-  const activePeriodLabel = REVENUE_PERIODS.find((p) => p.value === revenuePeriod)?.label || '7 Days';
+  const activePeriodLabel = revenuePeriod === 'custom'
+    ? `${Math.max(1, parseInt(customDays, 10) || 1)} Days`
+    : (REVENUE_PERIODS.find((p) => p.value === revenuePeriod)?.label || '30 Days');
+  const revenueGraphTotal = revenueData.reduce((s, d) => s + (Number(d.revenue) || 0), 0);
+  const totalSpanDays = spanDaysBetween(revenueFrom, revenueTo);
 
   // Max count for all 24 hours opacity calculations
   const maxHourCount = Math.max(...ordersByHour.map((h) => h.count || 0), 1);
@@ -177,15 +208,84 @@ export default function Dashboard() {
         <div>
           <h2 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
             Analytics Overview
-            {(revalidating || ins.isPlaceholder) && (
+            {(revalidating || analyticsLoading || ins.isPlaceholder) && (
               <span className="w-2 h-2 rounded-full bg-brand-400 animate-pulse" title="Refreshing..." />
             )}
           </h2>
           <p className="text-xs text-gray-500 mt-0.5">
-            Spends, areas and customers: last {days} days, compared with the {days} days before
+            Charts, areas and customers: {revenueFrom} to {revenueTo} ({activePeriodLabel})
           </p>
         </div>
-        <Segmented options={RANGES} value={days} onChange={setDays} />
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Period Dropdown */}
+          <div className="relative">
+            <select
+              value={revenuePeriod}
+              onChange={(e) => handlePeriodChange(e.target.value)}
+              aria-label="Time period"
+              className="appearance-none bg-white hover:bg-gray-50 border border-gray-200 rounded-xl pl-3.5 pr-9 py-2 text-xs font-semibold text-gray-800 shadow-2xs focus:outline-none focus:ring-2 focus:ring-brand-500 cursor-pointer transition-colors"
+            >
+              {REVENUE_PERIODS.map((p) => (
+                <option key={p.value} value={p.value}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+          </div>
+
+          {/* Manual Days Input when Custom Days is selected */}
+          {revenuePeriod === 'custom' && (
+            <label className="flex items-center gap-1.5 bg-white border border-gray-200 rounded-xl px-2.5 py-1.5 text-xs shadow-2xs">
+              <input
+                type="number"
+                min="1"
+                max="3650"
+                value={customDays}
+                onChange={(e) => handleCustomDaysChange(e.target.value)}
+                aria-label="Number of days"
+                className="w-14 font-semibold text-gray-800 bg-transparent focus:outline-none text-center"
+              />
+              <span className="text-gray-400 font-medium">days</span>
+            </label>
+          )}
+
+          {/* Auto-synced From / To Date Pickers */}
+          <div className="flex flex-wrap items-center gap-1.5 bg-white border border-gray-200 rounded-xl px-2.5 py-1.5 shadow-2xs">
+            <Calendar size={13} className="text-gray-400 shrink-0" />
+            <label className="flex items-center gap-1 text-[11px] font-medium text-gray-400">
+              <span>From</span>
+              <input
+                type="date"
+                value={revenueFrom}
+                onChange={(e) => handleFromChange(e.target.value)}
+                className="text-xs font-medium text-gray-700 bg-transparent focus:outline-none cursor-pointer"
+              />
+            </label>
+            <span className="text-gray-300 text-xs">–</span>
+            <label className="flex items-center gap-1 text-[11px] font-medium text-gray-400">
+              <span>To</span>
+              <input
+                type="date"
+                value={revenueTo}
+                onChange={(e) => handleToChange(e.target.value)}
+                className="text-xs font-medium text-gray-700 bg-transparent focus:outline-none cursor-pointer"
+              />
+            </label>
+          </div>
+
+          {/* Refresh button: resets "To" to today and refreshes data */}
+          <button
+            type="button"
+            onClick={handleRefreshToToday}
+            title="Refresh and set To date to today"
+            aria-label="Refresh and set To date to today"
+            className="p-2 rounded-xl bg-white hover:bg-gray-50 border border-gray-200 text-gray-600 hover:text-brand-600 shadow-2xs transition-colors"
+          >
+            <RotateCw size={15} className={(analyticsLoading || ins.isPlaceholder) ? 'animate-spin' : ''} />
+          </button>
+        </div>
       </div>
 
       {(failed || ins.failed) && (
@@ -225,51 +325,14 @@ export default function Dashboard() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {/* Period Dropdown */}
-            <div className="relative">
-              <select
-                value={revenuePeriod}
-                onChange={(e) => handlePeriodChange(e.target.value)}
-                aria-label="Revenue trend time period"
-                className="appearance-none bg-gray-50 hover:bg-gray-100 border border-gray-200 rounded-xl pl-3.5 pr-9 py-2 text-xs font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-brand-500 cursor-pointer transition-colors"
-              >
-                {REVENUE_PERIODS.map((p) => (
-                  <option key={p.value} value={p.value}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
-            </div>
-
-            {/* Auto-synced From / To Date Pickers */}
-            <div className="flex flex-wrap items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
-              <Calendar size={13} className="text-gray-400 shrink-0" />
-              <label className="flex items-center gap-1 text-[11px] font-medium text-gray-400">
-                <span>From</span>
-                <input
-                  type="date"
-                  value={revenueFrom}
-                  onChange={(e) => handleFromChange(e.target.value)}
-                  className="text-xs font-medium text-gray-700 bg-transparent focus:outline-none cursor-pointer"
-                />
-              </label>
-              <span className="text-gray-300 text-xs">–</span>
-              <label className="flex items-center gap-1 text-[11px] font-medium text-gray-400">
-                <span>To</span>
-                <input
-                  type="date"
-                  value={revenueTo}
-                  onChange={(e) => handleToChange(e.target.value)}
-                  className="text-xs font-medium text-gray-700 bg-transparent focus:outline-none cursor-pointer"
-                />
-              </label>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="px-3 py-1.5 rounded-xl bg-orange-50 border border-orange-100 text-xs font-semibold text-brand-700 tabular-nums">
+              Total: Rs. {fmt(Math.round(revenueGraphTotal))}
             </div>
 
             <Link
               to="/orders"
-              className="text-xs sm:text-sm font-semibold text-brand-500 hover:text-brand-600 flex items-center gap-0.5 ml-1 transition-colors"
+              className="text-xs sm:text-sm font-semibold text-brand-500 hover:text-brand-600 flex items-center gap-0.5 transition-colors"
             >
               <span>View Details</span>
               <ChevronRight size={16} />
@@ -330,7 +393,7 @@ export default function Dashboard() {
       </div>
 
       {/* Spends graph */}
-      {ins.data ? <SpendsChart key={days} series={ins.data.spendSeries} days={days} /> : <ChartCardSkeleton title="Spends" />}
+      {ins.data ? <SpendsChart key={`${revenueFrom}-${revenueTo}`} series={ins.data.spendSeries} days={totalSpanDays} fromDate={revenueFrom} toDate={revenueTo} /> : <ChartCardSkeleton title="Spends" />}
 
         {/* Orders by Hour of Day Card (All 24 Hours) */}
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex flex-col justify-between">

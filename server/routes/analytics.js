@@ -113,9 +113,20 @@ router.get('/', async (req, res) => {
       }
     }
 
+    // Top items & hourly breakdown (filtered to from/to when provided)
+    let rangeOrders = orders;
+    if (fromDt && toDt && fromDt <= toDt) {
+      const endExclusive = new Date(toDt);
+      endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
+      rangeOrders = orders.filter((o) => {
+        const d = new Date(o.timestamp);
+        return !isNaN(d) && d >= fromDt && d < endExclusive;
+      });
+    }
+
     // Top items — items is a proper array in MongoDB
     const itemCounts = {};
-    for (const order of orders) {
+    for (const order of rangeOrders) {
       const itemList = Array.isArray(order.items) ? order.items : [];
       for (const it of itemList) {
         const name = it.name || '';
@@ -140,7 +151,7 @@ router.get('/', async (req, res) => {
     }
 
     const hourCounts = Array(24).fill(0);
-    for (const order of orders) {
+    for (const order of rangeOrders) {
       const d = new Date(order.timestamp);
       if (!isNaN(d)) hourCounts[d.getHours()]++;
     }

@@ -132,11 +132,12 @@ function HighlightDot({ cx, cy, payload, labelled, edge }) {
   );
 }
 
-export function SpendsChart({ series, days }) {
-  const [view, setView] = useState(days === '7' ? 'daily' : 'weekly');
+export function SpendsChart({ series, days, fromDate, toDate }) {
+  const [view, setView] = useState(Number(days) <= 14 ? 'daily' : 'weekly');
   const [picked, setPicked] = useState(null);
   const rows = series[view];
-  const avg = rows.length ? rows.reduce((s, r) => s + r.amount, 0) / rows.length : 0;
+  const totalAmount = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const avg = rows.length ? totalAmount / rows.length : 0;
   const max = Math.max(...rows.map((r) => r.amount), 0);
   const row = picked && rows.find((r) => r.key === picked);
   const labelled = labelledKeys(rows);
@@ -147,8 +148,15 @@ export function SpendsChart({ series, days }) {
   return (
     <Card
       title="Spends"
-      subtitle={`${view === 'weekly' ? 'Per week' : 'Per day'} · dotted line = average ${rs(avg)} · tap a point for details`}
-      right={<Segmented options={[['daily', 'Daily'], ['weekly', 'Weekly']]} value={view} onChange={(v) => { setView(v); setPicked(null); }} />}
+      subtitle={`${view === 'weekly' ? 'Per week' : 'Per day'} · dotted line = average ${rs(avg)}${fromDate && toDate ? ` · ${fromDate} to ${toDate}` : ''}`}
+      right={
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="px-3 py-1.5 rounded-xl bg-red-50 border border-red-100 text-xs font-semibold text-red-700 tabular-nums">
+            Total: {rs(totalAmount)}
+          </div>
+          <Segmented options={[['daily', 'Daily'], ['weekly', 'Weekly']]} value={view} onChange={(v) => { setView(v); setPicked(null); }} />
+        </div>
+      }
     >
       {max === 0 ? (
         <EmptyState icon={Receipt} text="No spends entered in this period." action={<Link to="/spend" className="text-brand-600 font-semibold">Add a spend →</Link>} />
@@ -368,10 +376,19 @@ function EmptyState({ icon: Icon, text, action }) {
 }
 
 // The period's data (spends, areas, customers), from /api/insights.
-export function useInsights(days) {
-  // the server works out the dates, so the URL (= the cache key, also saved in IndexedDB)
-  // stays the same across refreshes and days
-  const url = `/api/insights?days=${days}`;
+export function useInsights(fromDate, toDate) {
+  let url = '/api/insights?days=30';
+  if (fromDate && toDate) {
+    const [fy, fm, fd] = String(fromDate).split('-').map(Number);
+    const [ty, tm, td] = String(toDate).split('-').map(Number);
+    if (fy && fm && fd && ty && tm && td) {
+      const fromIso = new Date(fy, fm - 1, fd).toISOString();
+      const toIso = new Date(ty, tm - 1, td + 1).toISOString();
+      url = `/api/insights?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}`;
+    }
+  } else if (fromDate) {
+    url = `/api/insights?days=${fromDate}`;
+  }
   const { data, isPlaceholder, failed, revalidate } = useStaleData(url);
   const range = data?.range ? { from: new Date(data.range.from), now: new Date(data.range.to) } : {};
   return { data: data && !data.error ? data : null, error: data?.error, failed, revalidate, isPlaceholder, ...range };
