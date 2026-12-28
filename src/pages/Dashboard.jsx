@@ -307,7 +307,7 @@ export default function Dashboard() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2.5">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2.5">
             <CustomerFilter value={revCustomer} onChange={setRevCustomer} />
             <DateRangeFilter
               compact
@@ -428,7 +428,7 @@ export default function Dashboard() {
                   {busiestHour >= 0 && ordersByHour[busiestHour]?.count > 0 && ` · busiest: ${ordersByHour[busiestHour].label} (${ordersByHour[busiestHour].count} orders)`}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center justify-end gap-2.5">
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-2.5">
                 <CustomerFilter value={hourCustomer} onChange={setHourCustomer} />
                 <DateRangeFilter
                   compact
