@@ -6,7 +6,7 @@ import {
 } from 'recharts';
 import {
   ShoppingBag, Banknote, TrendingUp, Target,
-  ChevronRight, ArrowRight, UtensilsCrossed
+  ChevronRight, ChevronDown, Calendar, ArrowRight, UtensilsCrossed
 } from 'lucide-react';
 import {
   useInsights, DemoBanner, PeriodTiles, Tile, Segmented, RANGES, SpendsChart, MostSpends, AreasTable, CustomerLists,
@@ -32,16 +32,53 @@ function formatShortDate(dateStr) {
   return isNaN(d) ? dateStr : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+function formatMonthYear(dateStr) {
+  if (!dateStr) return '';
+  const d = new Date(dateStr);
+  return isNaN(d) ? dateStr : d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+}
+
+const REVENUE_PERIODS = [
+  { value: '7d', label: '7 Days', days: 6 },
+  { value: '30d', label: '30 Days', days: 29 },
+  { value: '6m', label: '6 Months', months: 6 },
+  { value: '1y', label: '1 Year', years: 1 },
+  { value: '4y', label: '4 Years', years: 4 },
+];
+
+function getTodayStr() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function shiftDateStr(dateStr, periodValue, direction) {
+  const p = REVENUE_PERIODS.find((x) => x.value === periodValue) || REVENUE_PERIODS[0];
+  const [y, m, d] = String(dateStr || getTodayStr()).split('-').map(Number);
+  const dt = new Date(y, (m || 1) - 1, d || 1);
+  if (p.days != null) dt.setDate(dt.getDate() + direction * p.days);
+  else if (p.months != null) dt.setMonth(dt.getMonth() + direction * p.months);
+  else if (p.years != null) dt.setFullYear(dt.getFullYear() + direction * p.years);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
 function CustomTooltip({ active, payload, label, prefix = '', suffix = '' }) {
   if (!active || !payload?.length) return null;
   const itemData = payload[0]?.payload || {};
-  const formattedDate = itemData.date
-    ? new Date(itemData.date).toLocaleDateString('en-US', {
-        weekday: 'short',
-        month: 'short',
-        day: 'numeric',
-      })
-    : label;
+  const formattedDate = itemData.bucket === 'month' && itemData.label
+    ? itemData.label
+    : itemData.date
+      ? new Date(itemData.date).toLocaleDateString('en-US', {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+        })
+      : label;
 
   return (
     <div className="bg-gray-900 text-white text-xs rounded-xl px-3.5 py-2.5 shadow-xl border border-gray-800">
@@ -62,7 +99,28 @@ function CustomTooltip({ active, payload, label, prefix = '', suffix = '' }) {
 
 export default function Dashboard() {
   const [revenuePeriod, setRevenuePeriod] = useState('7d');
-  const { data, revalidating, failed, revalidate } = useStaleData('/api/analytics');
+  const [revenueTo, setRevenueTo] = useState(getTodayStr);
+  const [revenueFrom, setRevenueFrom] = useState(() => shiftDateStr(getTodayStr(), '7d', -1));
+
+  const handlePeriodChange = (nextPeriod) => {
+    setRevenuePeriod(nextPeriod);
+    setRevenueFrom(shiftDateStr(revenueTo, nextPeriod, -1));
+  };
+
+  const handleFromChange = (nextFrom) => {
+    if (!nextFrom) return;
+    setRevenueFrom(nextFrom);
+    setRevenueTo(shiftDateStr(nextFrom, revenuePeriod, 1));
+  };
+
+  const handleToChange = (nextTo) => {
+    if (!nextTo) return;
+    setRevenueTo(nextTo);
+    setRevenueFrom(shiftDateStr(nextTo, revenuePeriod, -1));
+  };
+
+  const analyticsUrl = `/api/analytics?from=${encodeURIComponent(revenueFrom)}&to=${encodeURIComponent(revenueTo)}`;
+  const { data, revalidating, isPlaceholder: analyticsLoading, failed, revalidate } = useStaleData(analyticsUrl);
   // spends, delivery areas and customers for the chosen period (7 / 30 / 90 days)
   const [days, setDays] = useState('30');
   const ins = useInsights(days);
@@ -94,19 +152,19 @@ export default function Dashboard() {
     avgOrderValue = 0,
     conversionRate,
     ordersByDay = [],
+    revenueSeries,
+    revenueBucket = 'day',
     topItems = [],
     ordersByHour = [],
   } = data;
 
-  // Normalize date records to guarantee valid day and shortDate strings
-  const allDays = ordersByDay.map((d) => ({
+  const activeSeries = Array.isArray(revenueSeries) && revenueSeries.length > 0 ? revenueSeries : ordersByDay;
+  const revenueData = activeSeries.map((d) => ({
     ...d,
     day: d.day || formatDayName(d.date),
-    shortDate: d.shortDate || formatShortDate(d.date),
+    shortDate: d.shortDate || (revenueBucket === 'month' ? formatMonthYear(d.date) : formatShortDate(d.date)),
   }));
-
-  // 7 Days or 30 Days slice for revenue
-  const revenueData = revenuePeriod === '7d' ? allDays.slice(-7) : allDays;
+  const activePeriodLabel = REVENUE_PERIODS.find((p) => p.value === revenuePeriod)?.label || '7 Days';
 
   // Max count for all 24 hours opacity calculations
   const maxHourCount = Math.max(...ordersByHour.map((h) => h.count || 0), 1);
@@ -156,42 +214,62 @@ export default function Dashboard() {
       <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div>
-            <h3 className="text-lg font-bold text-gray-900">Revenue Trends</h3>
+            <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+              Revenue Trends
+              {analyticsLoading && (
+                <span className="w-2 h-2 rounded-full bg-brand-400 animate-pulse" title="Updating chart..." />
+              )}
+            </h3>
             <p className="text-xs text-gray-400 font-medium mt-0.5">
-              {revenuePeriod === '7d' ? 'Last 7 Days Breakdown' : 'Full 30 Days Daily Breakdown'}
+              {activePeriodLabel} · {revenueBucket === 'month' ? 'Monthly breakdown' : 'Daily breakdown'} ({revenueFrom} to {revenueTo})
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* 7 Days vs 30 Days Toggle */}
-            <div className="flex items-center bg-gray-100 p-1 rounded-xl text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => setRevenuePeriod('7d')}
-                className={`px-3.5 py-1.5 rounded-lg transition-all ${
-                  revenuePeriod === '7d'
-                    ? 'bg-white text-gray-900 shadow-xs'
-                    : 'text-gray-500 hover:text-gray-900'
-                }`}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* Period Dropdown */}
+            <div className="relative">
+              <select
+                value={revenuePeriod}
+                onChange={(e) => handlePeriodChange(e.target.value)}
+                aria-label="Revenue trend time period"
+                className="appearance-none bg-gray-50 hover:bg-gray-100 border border-gray-200 rounded-xl pl-3.5 pr-9 py-2 text-xs font-semibold text-gray-800 focus:outline-none focus:ring-2 focus:ring-brand-500 cursor-pointer transition-colors"
               >
-                7 Days
-              </button>
-              <button
-                type="button"
-                onClick={() => setRevenuePeriod('30d')}
-                className={`px-3.5 py-1.5 rounded-lg transition-all ${
-                  revenuePeriod === '30d'
-                    ? 'bg-white text-gray-900 shadow-xs'
-                    : 'text-gray-500 hover:text-gray-900'
-                }`}
-              >
-                30 Days
-              </button>
+                {REVENUE_PERIODS.map((p) => (
+                  <option key={p.value} value={p.value}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+            </div>
+
+            {/* Auto-synced From / To Date Pickers */}
+            <div className="flex flex-wrap items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-xl px-2.5 py-1.5">
+              <Calendar size={13} className="text-gray-400 shrink-0" />
+              <label className="flex items-center gap-1 text-[11px] font-medium text-gray-400">
+                <span>From</span>
+                <input
+                  type="date"
+                  value={revenueFrom}
+                  onChange={(e) => handleFromChange(e.target.value)}
+                  className="text-xs font-medium text-gray-700 bg-transparent focus:outline-none cursor-pointer"
+                />
+              </label>
+              <span className="text-gray-300 text-xs">–</span>
+              <label className="flex items-center gap-1 text-[11px] font-medium text-gray-400">
+                <span>To</span>
+                <input
+                  type="date"
+                  value={revenueTo}
+                  onChange={(e) => handleToChange(e.target.value)}
+                  className="text-xs font-medium text-gray-700 bg-transparent focus:outline-none cursor-pointer"
+                />
+              </label>
             </div>
 
             <Link
               to="/orders"
-              className="text-xs sm:text-sm font-semibold text-brand-500 hover:text-brand-600 flex items-center gap-0.5 ml-2 transition-colors"
+              className="text-xs sm:text-sm font-semibold text-brand-500 hover:text-brand-600 flex items-center gap-0.5 ml-1 transition-colors"
             >
               <span>View Details</span>
               <ChevronRight size={16} />
@@ -200,10 +278,10 @@ export default function Dashboard() {
         </div>
 
         {revenueData.length > 0 ? (
-          <div className="w-full h-72 sm:h-80">
+          <div className={`w-full h-72 sm:h-80 transition-opacity duration-150 ${analyticsLoading ? 'opacity-60' : ''}`}>
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart
-                key={revenuePeriod}
+                key={`${revenuePeriod}-${revenueFrom}-${revenueTo}`}
                 data={revenueData}
                 margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
               >
@@ -217,8 +295,12 @@ export default function Dashboard() {
                 <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" vertical={false} />
                 <XAxis
                   dataKey="date"
-                  tickFormatter={(val) => (revenuePeriod === '7d' ? formatDayName(val) : formatShortDate(val))}
-                  interval={revenuePeriod === '7d' ? 0 : 3}
+                  tickFormatter={(val) =>
+                    revenueBucket === 'month'
+                      ? formatMonthYear(val)
+                      : (revenuePeriod === '7d' ? formatDayName(val) : formatShortDate(val))
+                  }
+                  interval={revenueData.length <= 10 ? 0 : Math.max(0, Math.floor(revenueData.length / 8) - 1)}
                   tickLine={false}
                   axisLine={false}
                   tick={{ fill: '#6b7280', fontSize: 12, fontWeight: 500 }}

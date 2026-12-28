@@ -44,7 +44,7 @@ router.get('/', async (req, res) => {
       }
     }
 
-    // Continuous 30-day series ending today
+    // Continuous 30-day series ending today (legacy default)
     const ordersByDay = [];
     for (let i = 29; i >= 0; i--) {
       const d = new Date(now);
@@ -57,6 +57,60 @@ router.get('/', async (req, res) => {
         count:     dateCountMap[dateStr]   || 0,
         revenue:   Math.round((dateRevenueMap[dateStr] || 0) * 100) / 100,
       });
+    }
+
+    // Flexible revenue series for ?from=YYYY-MM-DD&to=YYYY-MM-DD (daily up to 62 days, monthly beyond)
+    let revenueSeries = ordersByDay;
+    let revenueBucket = 'day';
+    const parseLocalDate = (s) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '').trim());
+      if (!m) return null;
+      const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+      return isNaN(dt) ? null : dt;
+    };
+    const fromDt = parseLocalDate(req.query.from);
+    const toDt = parseLocalDate(req.query.to);
+    if (fromDt && toDt && fromDt <= toDt) {
+      const spanDays = Math.round((toDt - fromDt) / (24 * 60 * 60 * 1000)) + 1;
+      if (spanDays <= 62) {
+        revenueBucket = 'day';
+        revenueSeries = [];
+        for (let t = new Date(fromDt); t <= toDt; t.setUTCDate(t.getUTCDate() + 1)) {
+          const dateStr = t.toISOString().split('T')[0];
+          revenueSeries.push({
+            date:      dateStr,
+            day:       t.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }),
+            shortDate: t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }),
+            count:     dateCountMap[dateStr]   || 0,
+            revenue:   Math.round((dateRevenueMap[dateStr] || 0) * 100) / 100,
+            bucket:    'day',
+          });
+        }
+      } else {
+        revenueBucket = 'month';
+        const monthRevenueMap = {};
+        const monthCountMap = {};
+        for (const [dateStr, rev] of Object.entries(dateRevenueMap)) {
+          const mk = dateStr.slice(0, 7);
+          monthRevenueMap[mk] = (monthRevenueMap[mk] || 0) + rev;
+          monthCountMap[mk] = (monthCountMap[mk] || 0) + (dateCountMap[dateStr] || 0);
+        }
+        revenueSeries = [];
+        const cur = new Date(Date.UTC(fromDt.getUTCFullYear(), fromDt.getUTCMonth(), 1));
+        const endMonth = new Date(Date.UTC(toDt.getUTCFullYear(), toDt.getUTCMonth(), 1));
+        while (cur <= endMonth) {
+          const mk = cur.toISOString().slice(0, 7);
+          revenueSeries.push({
+            date:      `${mk}-01`,
+            shortDate: cur.toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' }),
+            label:     cur.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }),
+            count:     monthCountMap[mk]   || 0,
+            revenue:   Math.round((monthRevenueMap[mk] || 0) * 100) / 100,
+            bucket:    'month',
+          });
+          cur.setUTCMonth(cur.getUTCMonth() + 1);
+        }
+      }
     }
 
     // Top items — items is a proper array in MongoDB
@@ -104,6 +158,8 @@ router.get('/', async (req, res) => {
       totalRevenue:   Math.round(totalRevenue * 100) / 100,
       avgOrderValue:  Math.round(avgOrderValue * 100) / 100,
       ordersByDay,
+      revenueSeries,
+      revenueBucket,
       topItems,
       ordersByHour,
       conversionRate: Math.round(conversionRate * 10000) / 10000,
