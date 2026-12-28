@@ -32,10 +32,21 @@ router.get('/', async (req, res) => {
     const todayOrders  = orders.filter((o) => new Date(o.timestamp).toISOString().split('T')[0] === todayStr);
     const todayRevenue = todayOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0);
 
+    // Optional customer filter (?phone=...) for Revenue Trends / Orders by Hour
+    const normalizeDigits = (p) => {
+      let d = String(p || '').replace(/\D/g, '');
+      if (d.startsWith('92') && d.length === 12) d = '0' + d.slice(2);
+      return d;
+    };
+    const filterDigits = normalizeDigits(req.query.phone);
+    const seriesOrders = filterDigits
+      ? orders.filter((o) => normalizeDigits(o.phone) === filterDigits)
+      : orders;
+
     // Revenue & count per date
     const dateRevenueMap = {};
     const dateCountMap   = {};
-    for (const o of orders) {
+    for (const o of seriesOrders) {
       const d = new Date(o.timestamp);
       if (!isNaN(d)) {
         const dateStr = d.toISOString().split('T')[0];
@@ -114,11 +125,11 @@ router.get('/', async (req, res) => {
     }
 
     // Top items & hourly breakdown (filtered to from/to when provided)
-    let rangeOrders = orders;
+    let rangeOrders = seriesOrders;
     if (fromDt && toDt && fromDt <= toDt) {
       const endExclusive = new Date(toDt);
       endExclusive.setUTCDate(endExclusive.getUTCDate() + 1);
-      rangeOrders = orders.filter((o) => {
+      rangeOrders = seriesOrders.filter((o) => {
         const d = new Date(o.timestamp);
         return !isNaN(d) && d >= fromDt && d < endExclusive;
       });

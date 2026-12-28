@@ -100,30 +100,39 @@ router.get('/tabs', async (req, res) => {
 router.get('/customers', async (req, res) => {
   try {
     const raw = String(req.query.q || '').trim().slice(0, 40);
+    if (!raw) return res.json({ customers: [] });
     const digits = raw.replace(/\D/g, '').slice(0, 12);
-    if (!digits) return res.json({ customers: [] });
 
-    const spaced = (d) => d.split('').map(escapeRegex).join('\\s*');
-    const patterns = [spaced(digits)];
-    // Match both local 03xx... and WhatsApp 923xx... formats (with or without spaces)
-    if (digits.startsWith('0') && digits.length > 1) {
-      patterns.push(spaced('92' + digits.slice(1)));
-    } else if (digits.startsWith('92') && digits.length > 2) {
-      patterns.push(spaced('0' + digits.slice(2)));
+    const clauses = [];
+    if (digits) {
+      const spaced = (d) => d.split('').map(escapeRegex).join('\\s*');
+      const patterns = [spaced(digits)];
+      // Match both local 03xx... and WhatsApp 923xx... formats (with or without spaces)
+      if (digits.startsWith('0') && digits.length > 1) {
+        patterns.push(spaced('92' + digits.slice(1)));
+      } else if (digits.startsWith('92') && digits.length > 2) {
+        patterns.push(spaced('0' + digits.slice(2)));
+      }
+      clauses.push({ phone: { $regex: new RegExp(patterns.join('|'), 'i') } });
     }
-    const phoneRe = new RegExp(patterns.join('|'), 'i');
+    if (/[a-zA-Z]/.test(raw)) {
+      clauses.push({ profileName: { $regex: new RegExp(escapeRegex(raw), 'i') } });
+    }
+    if (!clauses.length) return res.json({ customers: [] });
+
     const validPhone = { $regex: /\d{7,}/, $not: /dine|not_provided/i };
+    const matchFilter = { phone: validPhone, ...(clauses.length === 1 ? clauses[0] : { $or: clauses }) };
 
     const [orderMatches, convMatches] = await Promise.all([
       Order.aggregate([
-        { $match: { phone: { $regex: phoneRe, $not: /dine|not_provided/i } } },
+        { $match: matchFilter },
         { $sort: { timestamp: -1 } },
         { $group: { _id: '$phone', profileName: { $first: '$profileName' }, timestamp: { $first: '$timestamp' } } },
         { $sort: { timestamp: -1 } },
         { $limit: 10 },
       ]),
       Conversation.aggregate([
-        { $match: { phone: { ...validPhone, $regex: phoneRe } } },
+        { $match: matchFilter },
         { $sort: { timestamp: -1 } },
         { $group: { _id: '$phone', profileName: { $first: '$profileName' }, timestamp: { $first: '$timestamp' } } },
         { $sort: { timestamp: -1 } },

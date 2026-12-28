@@ -14,6 +14,7 @@ import {
 import DateRangeFilter, {
   REVENUE_PERIODS, getTodayStr, shiftDateStr, spanDaysBetween, useSyncedRange,
 } from '../components/DateRangeFilter';
+import CustomerFilter from '../components/CustomerFilter';
 import { useStaleData } from '../hooks/useStaleData';
 
 import {
@@ -41,8 +42,11 @@ function formatMonthYear(dateStr) {
   return isNaN(d) ? dateStr : d.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
 }
 
-const analyticsUrlFor = (from, to) =>
-  `/api/analytics?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+const analyticsUrlFor = (from, to, phone) => {
+  const qs = new URLSearchParams({ from, to });
+  if (phone) qs.set('phone', phone);
+  return `/api/analytics?${qs.toString()}`;
+};
 
 function CustomTooltip({ active, payload, label, prefix = '', suffix = '' }) {
   if (!active || !payload?.length) return null;
@@ -147,13 +151,21 @@ export default function Dashboard() {
 
   // Independent per-card filters (each syncs to globalRange whenever globalRange updates)
   const revFilter = useSyncedRange(globalRange);
-  const revOverride = useStaleData(revFilter.isOverridden ? analyticsUrlFor(revFilter.from, revFilter.to) : null);
+  const [revCustomer, setRevCustomer] = useState(null);
+  const revHasOverride = revFilter.isOverridden || Boolean(revCustomer);
+  const revOverride = useStaleData(
+    revHasOverride ? analyticsUrlFor(revFilter.from, revFilter.to, revCustomer?.phone) : null
+  );
 
   const spendsFilter = useSyncedRange(globalRange);
   const spendsOverride = useInsights(spendsFilter.from, spendsFilter.to, spendsFilter.isOverridden);
 
   const hourFilter = useSyncedRange(globalRange);
-  const hourOverride = useStaleData(hourFilter.isOverridden ? analyticsUrlFor(hourFilter.from, hourFilter.to) : null);
+  const [hourCustomer, setHourCustomer] = useState(null);
+  const hourHasOverride = hourFilter.isOverridden || Boolean(hourCustomer);
+  const hourOverride = useStaleData(
+    hourHasOverride ? analyticsUrlFor(hourFilter.from, hourFilter.to, hourCustomer?.phone) : null
+  );
 
   const itemsFilter = useSyncedRange(globalRange);
   const itemsOverride = useStaleData(itemsFilter.isOverridden ? analyticsUrlFor(itemsFilter.from, itemsFilter.to) : null);
@@ -195,7 +207,7 @@ export default function Dashboard() {
     conversionRate,
   } = data;
 
-  const revSource = (revFilter.isOverridden ? revOverride.data : null) || data;
+  const revSource = (revHasOverride ? revOverride.data : null) || data;
   const revBucket = revSource.revenueBucket || 'day';
   const rawRevSeries = Array.isArray(revSource.revenueSeries) && revSource.revenueSeries.length > 0
     ? revSource.revenueSeries
@@ -214,7 +226,7 @@ export default function Dashboard() {
     ? `${Math.max(1, parseInt(globalRange.customDays, 10) || 1)} Days`
     : (REVENUE_PERIODS.find((p) => p.value === globalRange.period)?.label || '30 Days');
 
-  const hourSource = (hourFilter.isOverridden ? hourOverride.data : null) || data;
+  const hourSource = (hourHasOverride ? hourOverride.data : null) || data;
   const ordersByHour = hourSource.ordersByHour || [];
   const maxHourCount = Math.max(...ordersByHour.map((h) => h.count || 0), 1);
   const busiestHour = ordersByHour.findIndex((h) => (h.count || 0) === maxHourCount);
@@ -296,6 +308,7 @@ export default function Dashboard() {
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2.5">
+            <CustomerFilter value={revCustomer} onChange={setRevCustomer} />
             <DateRangeFilter
               compact
               period={revFilter.period}
@@ -306,9 +319,9 @@ export default function Dashboard() {
               onCustomDaysChange={revFilter.setCustomDays}
               onFromChange={revFilter.setFrom}
               onToChange={revFilter.setTo}
-              onRefresh={() => revFilter.triggerRefresh(revFilter.isOverridden ? revOverride.revalidate : revalidate)}
+              onRefresh={() => revFilter.triggerRefresh(revHasOverride ? revOverride.revalidate : revalidate)}
               spinning={revFilter.spinning}
-              loading={revFilter.isOverridden && revOverride.isPlaceholder}
+              loading={revHasOverride && revOverride.isPlaceholder}
             />
 
             <div className="px-3 py-1.5 rounded-xl bg-orange-50 border border-orange-100 text-xs font-semibold text-brand-700 tabular-nums">
@@ -415,20 +428,23 @@ export default function Dashboard() {
                   {busiestHour >= 0 && ordersByHour[busiestHour]?.count > 0 && ` · busiest: ${ordersByHour[busiestHour].label} (${ordersByHour[busiestHour].count} orders)`}
                 </p>
               </div>
-              <DateRangeFilter
-                compact
-                period={hourFilter.period}
-                customDays={hourFilter.customDays}
-                from={hourFilter.from}
-                to={hourFilter.to}
-                onPeriodChange={hourFilter.setPeriod}
-                onCustomDaysChange={hourFilter.setCustomDays}
-                onFromChange={hourFilter.setFrom}
-                onToChange={hourFilter.setTo}
-                onRefresh={() => hourFilter.triggerRefresh(hourFilter.isOverridden ? hourOverride.revalidate : revalidate)}
-                spinning={hourFilter.spinning}
-                loading={hourFilter.isOverridden && hourOverride.isPlaceholder}
-              />
+              <div className="flex flex-wrap items-center justify-end gap-2.5">
+                <CustomerFilter value={hourCustomer} onChange={setHourCustomer} />
+                <DateRangeFilter
+                  compact
+                  period={hourFilter.period}
+                  customDays={hourFilter.customDays}
+                  from={hourFilter.from}
+                  to={hourFilter.to}
+                  onPeriodChange={hourFilter.setPeriod}
+                  onCustomDaysChange={hourFilter.setCustomDays}
+                  onFromChange={hourFilter.setFrom}
+                  onToChange={hourFilter.setTo}
+                  onRefresh={() => hourFilter.triggerRefresh(hourHasOverride ? hourOverride.revalidate : revalidate)}
+                  spinning={hourFilter.spinning}
+                  loading={hourHasOverride && hourOverride.isPlaceholder}
+                />
+              </div>
             </div>
 
             {ordersByHour.length > 0 ? (
