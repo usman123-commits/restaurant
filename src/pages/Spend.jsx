@@ -126,6 +126,8 @@ export default function Spend() {
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [spendDate, setSpendDate] = useState(getTodayStr);
   const [saving, setSaving] = useState(false);
+  const [keepOpenOnSave, setKeepOpenOnSave] = useState(false);
+  const [savedNotice, setSavedNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   // Every filter is part of the URL: the server filters/paginates, and each
@@ -180,6 +182,8 @@ export default function Spend() {
     setSelectedItem('');
     setPaymentMethod('Cash');
     setSpendDate(getTodayStr());
+    setKeepOpenOnSave(false);
+    setSavedNotice('');
     setErrorMsg('');
     setIsModalOpen(true);
   };
@@ -206,6 +210,7 @@ export default function Spend() {
 
     setSaving(true);
     setErrorMsg('');
+    setSavedNotice('');
 
     try {
       const now = new Date();
@@ -240,7 +245,15 @@ export default function Spend() {
       const data = await res.json();
       if (res.ok && data.success) {
         await revalidate();
-        setIsModalOpen(false);
+        if (keepOpenOnSave) {
+          // Keep category, payment method, and date; clear item/description/amount for the next entry
+          setDescription('');
+          setAmount('');
+          setSelectedItem('');
+          setSavedNotice(`Added "${description.trim()}" (Rs. ${fmt(numAmount)}) to ${category}.`);
+        } else {
+          setIsModalOpen(false);
+        }
       } else {
         setErrorMsg(data.error || 'Failed to record spend.');
       }
@@ -427,17 +440,17 @@ export default function Spend() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search expenses..."
-              className="pl-9 pr-4 py-2 border border-gray-200 rounded-lg text-sm w-full sm:w-52 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-white"
+              className="pl-9 pr-4 py-2 border border-gray-200 rounded-lg text-sm w-full sm:w-72 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-white"
             />
           </div>
 
           <button
             type="button"
             onClick={() => setIsCatalogOpen(true)}
-            className="flex items-center gap-2 px-3.5 py-2 bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 rounded-lg text-sm font-medium transition-colors shadow-2xs shrink-0"
+            className="flex items-center gap-2 px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition-colors shadow-sm whitespace-nowrap shrink-0"
           >
-            <FolderCog size={16} className="text-brand-500" />
-            <span>Categories</span>
+            <FolderCog size={16} />
+            <span>Add &amp; Update Categories</span>
           </button>
 
           <button
@@ -589,6 +602,11 @@ export default function Spend() {
                   {errorMsg}
                 </div>
               )}
+              {savedNotice && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs rounded-lg font-medium">
+                  {savedNotice}
+                </div>
+              )}
 
               {/* Amount */}
               <div>
@@ -714,7 +732,7 @@ export default function Spend() {
               </div>
 
               {/* Actions */}
-              <div className="pt-3 flex items-center justify-end gap-3">
+              <div className="pt-3 flex flex-wrap items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={handleCloseModal}
@@ -725,10 +743,29 @@ export default function Spend() {
                 </button>
                 <button
                   type="submit"
+                  onClick={() => setKeepOpenOnSave(true)}
+                  disabled={saving}
+                  className="flex items-center gap-2 px-4 py-2.5 border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-700 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50"
+                >
+                  {saving && keepOpenOnSave ? (
+                    <>
+                      <Loader2 size={16} className="animate-spin-slow" />
+                      <span>Saving...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus size={16} />
+                      <span>Save &amp; Add Another</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="submit"
+                  onClick={() => setKeepOpenOnSave(false)}
                   disabled={saving}
                   className="flex items-center gap-2 px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50"
                 >
-                  {saving ? (
+                  {saving && !keepOpenOnSave ? (
                     <>
                       <Loader2 size={16} className="animate-spin-slow" />
                       <span>Recording...</span>
