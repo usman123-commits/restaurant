@@ -155,3 +155,12 @@ const locationSchema = new Schema({
 }, schemaOpts);
 
 export const Location = mongoose.models.Location || mongoose.model('Location', locationSchema);
+
+// ─── SpendCategory ───────────────────────────────────────────────────────────
+// Client-managed spend categories and predefined items inside each category.
+const spendCategorySchema = new Schema({
+  name:  { type: String, required: true, unique: true },
+  items: [{ name: { type: String, required: true }, defaultPrice: { type: Number, default: 0 } }],
+}, schemaOpts);
+
+export const SpendCategory = mongoose.models.SpendCategory || mongoose.model('SpendCategory', spendCategorySchema);

@@ -1,6 +1,26 @@
 import { Router } from 'express';
-import { Spend } from '../models.js';
+import { Spend, SpendCategory } from '../models.js';
 import { clampLimit, parseCursor, fetchPage, timeRange, searchFilter, escapeRegex, and } from '../lib/paging.js';
+
+const DEFAULT_SPEND_CATEGORIES = [
+  'Ingredients',
+  'Cold Drinks',
+  'Utilities',
+  'Packaging',
+  'Maintenance',
+  'Staff',
+  'Other',
+];
+
+async function ensureSpendCategories() {
+  const count = await SpendCategory.countDocuments();
+  if (count === 0) {
+    await SpendCategory.insertMany(
+      DEFAULT_SPEND_CATEGORIES.map((name) => ({ name, items: [] })),
+      { ordered: false }
+    ).catch(() => {});
+  }
+}
 
 const router = Router();
 
@@ -120,7 +140,7 @@ router.get('/categories', async (req, res) => {
       .split(',')
       .map((c) => c.trim())
       .filter(Boolean)
-      .slice(0, 20);
+      .slice(0, 50);
     const limit = clampLimit(req.query.limit, 20, 100);
     const base = and(timeRange(req.query.from, req.query.to), searchFilter(req.query.q, SEARCH_FIELDS));
 
@@ -184,6 +204,131 @@ router.post('/', async (req, res) => {
   } catch (err) {
     console.error('Error creating spend record:', err.message);
     res.status(500).json({ error: 'Failed to record spend' });
+  }
+});
+
+// GET /api/spend/catalog - list all spend categories and their items
+router.get('/catalog', async (req, res) => {
+  try {
+    await ensureSpendCategories();
+    const categories = await SpendCategory.find().sort({ _id: 1 }).lean();
+    res.json({ categories });
+  } catch (err) {
+    console.error('Error fetching spend catalog:', err.message);
+    res.status(500).json({ error: 'Failed to fetch spend categories' });
+  }
+});
+
+// POST /api/spend/catalog/categories - add a new spend category
+router.post('/catalog/categories', async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Category name is required' });
+    const dup = await SpendCategory.findOne({ name: new RegExp(`^${escapeRegex(name)}$`, 'i') }).lean();
+    if (dup) return res.status(409).json({ error: `"${dup.name}" already exists` });
+    const created = await SpendCategory.create({ name, items: [] });
+    res.status(201).json({ success: true, category: created });
+  } catch (err) {
+    console.error('Error creating spend category:', err.message);
+    res.status(500).json({ error: 'Failed to create category' });
+  }
+});
+
+// PATCH /api/spend/catalog/categories/:id - rename a spend category (and update matching spends)
+router.patch('/catalog/categories/:id', async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Category name is required' });
+    const existing = await SpendCategory.findById(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Category not found' });
+
+    const dup = await SpendCategory.findOne({
+      _id: { $ne: existing._id },
+      name: new RegExp(`^${escapeRegex(name)}$`, 'i'),
+    }).lean();
+    if (dup) return res.status(409).json({ error: `"${dup.name}" already exists` });
+
+    const oldName = existing.name;
+    existing.name = name;
+    await existing.save();
+    if (oldName !== name) {
+      await Spend.updateMany({ category: new RegExp(`^${escapeRegex(oldName)}$`, 'i') }, { $set: { category: name } });
+    }
+    res.json({ success: true, category: existing });
+  } catch (err) {
+    console.error('Error updating spend category:', err.message);
+    res.status(500).json({ error: 'Failed to update category' });
+  }
+});
+
+// DELETE /api/spend/catalog/categories/:id - delete a spend category
+router.delete('/catalog/categories/:id', async (req, res) => {
+  try {
+    const deleted = await SpendCategory.findByIdAndDelete(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'Category not found' });
+    res.json({ success: true });
+  } catch (err) {
+    console.error('Error deleting spend category:', err.message);
+    res.status(500).json({ error: 'Failed to delete category' });
+  }
+});
+
+// POST /api/spend/catalog/categories/:id/items - add an item inside a category
+router.post('/catalog/categories/:id/items', async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Item name is required' });
+    const defaultPrice = Math.max(0, Number(req.body?.defaultPrice) || 0);
+    const cat = await SpendCategory.findById(req.params.id);
+    if (!cat) return res.status(404).json({ error: 'Category not found' });
+    if (cat.items.some((it) => it.name.toLowerCase() === name.toLowerCase())) {
+      return res.status(409).json({ error: `"${name}" already exists in ${cat.name}` });
+    }
+    cat.items.push({ name, defaultPrice });
+    await cat.save();
+    res.status(201).json({ success: true, category: cat });
+  } catch (err) {
+    console.error('Error adding spend item:', err.message);
+    res.status(500).json({ error: 'Failed to add item' });
+  }
+});
+
+// PATCH /api/spend/catalog/categories/:id/items/:itemId - update an item inside a category
+router.patch('/catalog/categories/:id/items/:itemId', async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Item name is required' });
+    const defaultPrice = Math.max(0, Number(req.body?.defaultPrice) || 0);
+    const cat = await SpendCategory.findById(req.params.id);
+    if (!cat) return res.status(404).json({ error: 'Category not found' });
+    const item = cat.items.id(req.params.itemId);
+    if (!item) return res.status(404).json({ error: 'Item not found' });
+    if (cat.items.some((it) => String(it._id) !== req.params.itemId && it.name.toLowerCase() === name.toLowerCase())) {
+      return res.status(409).json({ error: `"${name}" already exists in ${cat.name}` });
+    }
+    item.name = name;
+    item.defaultPrice = defaultPrice;
+    await cat.save();
+    res.json({ success: true, category: cat });
+  } catch (err) {
+    console.error('Error updating spend item:', err.message);
+    res.status(500).json({ error: 'Failed to update item' });
+  }
+});
+
+// DELETE /api/spend/catalog/categories/:id/items/:itemId - delete an item inside a category
+router.delete('/catalog/categories/:id/items/:itemId', async (req, res) => {
+  try {
+    const cat = await SpendCategory.findById(req.params.id);
+    if (!cat) return res.status(404).json({ error: 'Category not found' });
+    const item = cat.items.id(req.params.itemId);
+    if (!item) return res.status(404).json({ error: 'Item not found' });
+    item.deleteOne();
+    await cat.save();
+    res.json({ success: true, category: cat });
+  } catch (err) {
+    console.error('Error deleting spend item:', err.message);
+    res.status(500).json({ error: 'Failed to delete item' });
   }
 });
 

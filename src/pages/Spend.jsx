@@ -18,10 +18,14 @@ import {
   Loader2,
   AlertTriangle,
   GlassWater,
+  FolderCog,
+  Tag,
 } from 'lucide-react';
+import { useStaleData, invalidateCache } from '../hooks/useStaleData';
 import { usePagedList, usePrefetchInto, useDebouncedValue, localDateRange, buildUrl } from '../hooks/usePagedList';
 import LoadMoreButton from '../components/LoadMoreButton';
 import LoadingBar from '../components/LoadingBar';
+import SpendCatalogModal from '../components/SpendCatalogModal';
 
 import { SpendSkeleton } from '../components/Skeleton';
 function fmt(n) {
@@ -71,8 +75,7 @@ function getYesterdayStr() {
   return `${y}-${m}-${day}`;
 }
 
-const CATEGORIES = [
-  'All',
+const DEFAULT_CATEGORIES = [
   'Ingredients',
   'Cold Drinks',
   'Utilities',
@@ -103,13 +106,23 @@ export default function Spend() {
   const [toDate, setToDate] = useState('');
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isCatalogOpen, setIsCatalogOpen] = useState(false);
   const [expenseToDelete, setExpenseToDelete] = useState(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Dynamic categories & predefined items from MongoDB
+  const { data: catalogData, revalidate: revalidateCatalog } = useStaleData('/api/spend/catalog');
+  const catalogCategories = Array.isArray(catalogData?.categories) ? catalogData.categories : [];
+  const categoryNames = catalogCategories.length
+    ? catalogCategories.map((c) => c.name)
+    : DEFAULT_CATEGORIES;
+  const categoryTabs = ['All', ...categoryNames];
 
   // Modal form state
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState('Ingredients');
+  const [selectedItem, setSelectedItem] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [spendDate, setSpendDate] = useState(getTodayStr);
   const [saving, setSaving] = useState(false);
@@ -132,7 +145,7 @@ export default function Spend() {
 
   // First page of every category button in one request, so switching is instant.
   usePrefetchInto(
-    buildUrl(`${SPEND_URL}/categories`, { categories: CATEGORIES.join(','), ...filterParams }),
+    buildUrl(`${SPEND_URL}/categories`, { categories: categoryTabs.join(','), ...filterParams }),
     urlForCategory
   );
   const {
@@ -163,12 +176,16 @@ export default function Spend() {
   const handleOpenModal = () => {
     setDescription('');
     setAmount('');
-    setCategory('Ingredients');
+    setCategory(categoryNames[0] || 'Ingredients');
+    setSelectedItem('');
     setPaymentMethod('Cash');
     setSpendDate(getTodayStr());
     setErrorMsg('');
     setIsModalOpen(true);
   };
+
+  const selectedCategoryObj = catalogCategories.find((c) => c.name === category);
+  const categoryItems = Array.isArray(selectedCategoryObj?.items) ? selectedCategoryObj.items : [];
 
   const handleCloseModal = () => {
     if (saving) return;
@@ -415,6 +432,15 @@ export default function Spend() {
           </div>
 
           <button
+            type="button"
+            onClick={() => setIsCatalogOpen(true)}
+            className="flex items-center gap-2 px-3.5 py-2 bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 rounded-lg text-sm font-medium transition-colors shadow-2xs shrink-0"
+          >
+            <FolderCog size={16} className="text-brand-500" />
+            <span>Categories</span>
+          </button>
+
+          <button
             onClick={handleOpenModal}
             className="flex items-center gap-2 px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-lg text-sm font-medium transition-colors shadow-sm shrink-0"
           >
@@ -424,9 +450,9 @@ export default function Spend() {
         </div>
       </div>
 
-      {/* Category Filter Grid - 2 full rows (4 columns x 2 rows = 8 items) */}
+      {/* Category Filter Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 w-full">
-        {CATEGORIES.map((cat) => {
+        {categoryTabs.map((cat) => {
           const count = countFor(cat);
 
           return (
@@ -467,7 +493,7 @@ export default function Spend() {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {filtered.map((item) => {
             const cat = item.category || 'Other';
-            const catStyle = categoryConfig[cat] || categoryConfig.Other;
+            const catStyle = categoryConfig[cat] || { bg: 'bg-gray-100 text-gray-800 border-gray-200', icon: Tag };
             const CatIcon = catStyle.icon;
 
             return (
@@ -601,22 +627,57 @@ export default function Spend() {
                 />
               </div>
 
-              {/* Category */}
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
-                  Category
-                </label>
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
-                >
-                  {CATEGORIES.filter((c) => c !== 'All').map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+              {/* Category & Predefined Item */}
+              <div className={categoryItems.length > 0 ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : ''}>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                    Category
+                  </label>
+                  <select
+                    value={category}
+                    onChange={(e) => {
+                      setCategory(e.target.value);
+                      setSelectedItem('');
+                    }}
+                    className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
+                  >
+                    {categoryNames.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {categoryItems.length > 0 && (
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                      Item (Optional)
+                    </label>
+                    <select
+                      value={selectedItem}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSelectedItem(val);
+                        const itemObj = categoryItems.find((it) => it.name === val);
+                        if (itemObj) {
+                          setDescription(itemObj.name);
+                          if (Number(itemObj.defaultPrice) > 0 && !amount) {
+                            setAmount(String(itemObj.defaultPrice));
+                          }
+                        }
+                      }}
+                      className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
+                    >
+                      <option value="">-- Custom / Manual --</option>
+                      {categoryItems.map((it) => (
+                        <option key={it._id || it.name} value={it.name}>
+                          {it.name}{Number(it.defaultPrice) > 0 ? ` (Rs. ${fmt(it.defaultPrice)})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               {/* Payment Method & Date */}
@@ -736,6 +797,17 @@ export default function Spend() {
           </div>
         </div>
       )}
+
+      <SpendCatalogModal
+        open={isCatalogOpen}
+        onClose={() => setIsCatalogOpen(false)}
+        categories={catalogCategories}
+        onCatalogChanged={async () => {
+          invalidateCache('/api/spend/catalog');
+          await revalidateCatalog();
+          revalidate();
+        }}
+      />
     </div>
   );
 }
