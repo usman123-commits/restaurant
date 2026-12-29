@@ -332,9 +332,74 @@ router.delete('/catalog/categories/:id/items/:itemId', async (req, res) => {
   }
 });
 
-// DELETE /api/spend/:id - delete a spend record by MongoDB _id
+function checkPassword(req, res) {
+  const password = req.body?.password;
+  if (!password) {
+    res.status(400).json({ error: 'Password is required' });
+    return false;
+  }
+  if (password !== process.env.DASHBOARD_PASSWORD) {
+    res.status(401).json({ error: 'Invalid password' });
+    return false;
+  }
+  return true;
+}
+
+// PUT /api/spend/:id - update an existing spend record (requires dashboard login password)
+router.put('/:id', async (req, res) => {
+  try {
+    if (!checkPassword(req, res)) return;
+
+    const { id } = req.params;
+    const {
+      description,
+      amount,
+      category = 'Other',
+      paymentMethod = 'Cash',
+      timestamp: clientTimestamp,
+    } = req.body;
+
+    if (!description || description.trim() === '') {
+      return res.status(400).json({ error: 'Description is required' });
+    }
+
+    const numAmount = parseFloat(amount);
+    if (isNaN(numAmount) || numAmount <= 0) {
+      return res.status(400).json({ error: 'Valid amount greater than 0 is required' });
+    }
+
+    const updates = {
+      description:   description.trim(),
+      category:      category.trim() || 'Other',
+      amount:        numAmount,
+      paymentMethod: paymentMethod.trim() || 'Cash',
+    };
+
+    if (clientTimestamp) {
+      const parsed = new Date(clientTimestamp);
+      if (isNaN(parsed.getTime())) {
+        return res.status(400).json({ error: 'Invalid spend date' });
+      }
+      updates.timestamp = parsed;
+    }
+
+    const spend = await Spend.findByIdAndUpdate(id, updates, { new: true });
+    if (!spend) {
+      return res.status(404).json({ error: 'Spend record not found' });
+    }
+
+    res.json({ success: true, message: 'Expense updated successfully', spend });
+  } catch (err) {
+    console.error('Error updating spend record:', err.message);
+    res.status(500).json({ error: 'Failed to update expense' });
+  }
+});
+
+// DELETE /api/spend/:id - delete a spend record by MongoDB _id (requires dashboard login password)
 router.delete('/:id', async (req, res) => {
   try {
+    if (!checkPassword(req, res)) return;
+
     const { id } = req.params;
     const result = await Spend.findByIdAndDelete(id);
     if (!result) {

@@ -20,6 +20,8 @@ import {
   GlassWater,
   FolderCog,
   Tag,
+  Pencil,
+  Lock,
 } from 'lucide-react';
 import { useStaleData, invalidateCache } from '../hooks/useStaleData';
 import { usePagedList, usePrefetchInto, useDebouncedValue, localDateRange, buildUrl } from '../hooks/usePagedList';
@@ -60,6 +62,16 @@ function formatFullDate(dateStr) {
 
 function getTodayStr() {
   const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function toLocalDateStr(val) {
+  if (!val) return getTodayStr();
+  const d = new Date(val);
+  if (isNaN(d)) return getTodayStr();
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -107,7 +119,11 @@ export default function Spend() {
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isCatalogOpen, setIsCatalogOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState(null);
+  const [editPassword, setEditPassword] = useState('');
   const [expenseToDelete, setExpenseToDelete] = useState(null);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteError, setDeleteError] = useState('');
   const [deleting, setDeleting] = useState(false);
 
   // Dynamic categories & predefined items from MongoDB
@@ -176,6 +192,8 @@ export default function Spend() {
   const filtered = spends;
 
   const handleOpenModal = () => {
+    setEditingExpense(null);
+    setEditPassword('');
     setDescription('');
     setAmount('');
     setCategory(categoryNames[0] || 'Ingredients');
@@ -188,12 +206,35 @@ export default function Spend() {
     setIsModalOpen(true);
   };
 
+  const openEditModal = (item) => {
+    setEditingExpense(item);
+    setEditPassword('');
+    setDescription(item.description || '');
+    setAmount(item.amount != null ? String(item.amount) : '');
+    setCategory(item.category || categoryNames[0] || 'Other');
+    setSelectedItem('');
+    setPaymentMethod(item.paymentMethod || 'Cash');
+    setSpendDate(toLocalDateStr(item.timestamp));
+    setKeepOpenOnSave(false);
+    setSavedNotice('');
+    setErrorMsg('');
+    setIsModalOpen(true);
+  };
+
+  const openDeleteModal = (item) => {
+    setExpenseToDelete(item);
+    setDeletePassword('');
+    setDeleteError('');
+  };
+
   const selectedCategoryObj = catalogCategories.find((c) => c.name === category);
   const categoryItems = Array.isArray(selectedCategoryObj?.items) ? selectedCategoryObj.items : [];
 
   const handleCloseModal = () => {
     if (saving) return;
     setIsModalOpen(false);
+    setEditingExpense(null);
+    setEditPassword('');
   };
 
   const handleAddSpend = async (e) => {
@@ -207,6 +248,10 @@ export default function Spend() {
       setErrorMsg('Please enter a valid amount greater than 0.');
       return;
     }
+    if (editingExpense && !editPassword) {
+      setErrorMsg('Please enter your login password to update this expense.');
+      return;
+    }
 
     setSaving(true);
     setErrorMsg('');
@@ -218,19 +263,23 @@ export default function Spend() {
       if (spendDate) {
         const [y, m, d] = spendDate.split('-').map(Number);
         if (y && m && d) {
+          const baseDate = editingExpense?.timestamp ? new Date(editingExpense.timestamp) : now;
+          const timeSource = !isNaN(baseDate) ? baseDate : now;
           timestamp = new Date(
             y,
             m - 1,
             d,
-            now.getHours(),
-            now.getMinutes(),
-            now.getSeconds(),
-            now.getMilliseconds()
+            timeSource.getHours(),
+            timeSource.getMinutes(),
+            timeSource.getSeconds(),
+            timeSource.getMilliseconds()
           ).toISOString();
         }
       }
-      const res = await fetch('/api/spend', {
-        method: 'POST',
+      const isEditing = Boolean(editingExpense);
+      const url = isEditing ? `/api/spend/${editingExpense._id}` : '/api/spend';
+      const res = await fetch(url, {
+        method: isEditing ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify({
@@ -239,13 +288,19 @@ export default function Spend() {
           category,
           paymentMethod,
           timestamp,
+          ...(isEditing ? { password: editPassword } : {}),
         }),
       });
 
       const data = await res.json();
       if (res.ok && data.success) {
+        if (isEditing && data.spend) {
+          mutateItems((list) => list.map((it) => (it._id === data.spend._id ? data.spend : it)));
+        }
+        invalidateCache('/api/analytics');
+        ['/api/insights?days=7', '/api/insights?days=30', '/api/insights?days=90'].forEach(invalidateCache);
         await revalidate();
-        if (keepOpenOnSave) {
+        if (!isEditing && keepOpenOnSave) {
           // Keep category, payment method, and date; clear item/description/amount for the next entry
           setDescription('');
           setAmount('');
@@ -253,9 +308,11 @@ export default function Spend() {
           setSavedNotice(`Added "${description.trim()}" (Rs. ${fmt(numAmount)}) to ${category}.`);
         } else {
           setIsModalOpen(false);
+          setEditingExpense(null);
+          setEditPassword('');
         }
       } else {
-        setErrorMsg(data.error || 'Failed to record spend.');
+        setErrorMsg(data.error || (isEditing ? 'Failed to update expense.' : 'Failed to record spend.'));
       }
     } catch {
       setErrorMsg('Network error. Please try again.');
@@ -263,22 +320,36 @@ export default function Spend() {
     setSaving(false);
   };
 
-  const handleConfirmDelete = async () => {
+  const handleConfirmDelete = async (e) => {
+    e?.preventDefault();
     if (!expenseToDelete) return;
+    if (!deletePassword) {
+      setDeleteError('Please enter your login password.');
+      return;
+    }
     setDeleting(true);
+    setDeleteError('');
     try {
       const res = await fetch(`/api/spend/${expenseToDelete._id}`, {
         method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
+        body: JSON.stringify({ password: deletePassword }),
       });
-      if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
         const deletedId = expenseToDelete._id;
         mutateItems((items) => items.filter((it) => it._id !== deletedId));
+        invalidateCache('/api/analytics');
+        ['/api/insights?days=7', '/api/insights?days=30', '/api/insights?days=90'].forEach(invalidateCache);
         await revalidate();
         setExpenseToDelete(null);
+        setDeletePassword('');
+      } else {
+        setDeleteError(data.error || 'Failed to delete expense.');
       }
     } catch {
-      // silent
+      setDeleteError('Network error. Please try again.');
     }
     setDeleting(false);
   };
@@ -546,13 +617,24 @@ export default function Spend() {
                     <span>{timeAgo(item.timestamp)}</span>
                   </div>
 
-                  <button
-                    onClick={() => setExpenseToDelete(item)}
-                    className="text-gray-400 hover:text-red-500 p-1.5 rounded-lg hover:bg-red-50 transition-colors"
-                    title="Delete expense"
-                  >
-                    <Trash2 size={15} />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(item)}
+                      className="text-gray-400 hover:text-brand-600 p-1.5 rounded-lg hover:bg-brand-50 transition-colors"
+                      title="Update expense"
+                    >
+                      <Pencil size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openDeleteModal(item)}
+                      className="text-gray-400 hover:text-red-500 p-1.5 rounded-lg hover:bg-red-50 transition-colors"
+                      title="Delete expense"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -580,7 +662,9 @@ export default function Spend() {
                 <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-500 flex items-center justify-center">
                   <DollarSign size={18} />
                 </div>
-                <h3 className="font-bold text-lg text-gray-900">Add New Spend</h3>
+                <h3 className="font-bold text-lg text-gray-900">
+                  {editingExpense ? 'Update Expense' : 'Add New Spend'}
+                </h3>
               </div>
               <button
                 onClick={handleCloseModal}
@@ -727,62 +811,104 @@ export default function Spend() {
                 </div>
               </div>
 
+              {editingExpense && (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                    Login Password <span className="text-red-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <Lock size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                    <input
+                      type="password"
+                      value={editPassword}
+                      onChange={(e) => setEditPassword(e.target.value)}
+                      required
+                      placeholder="Enter login password to update"
+                      autoComplete="current-password"
+                      className="w-full pl-9 pr-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
+                    />
+                  </div>
+                </div>
+              )}
+
               {/* Actions */}
-              <div className="pt-3 flex flex-wrap items-center justify-end gap-2.5">
+              <div className="pt-3 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={handleCloseModal}
                   disabled={saving}
-                  className="px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-100 rounded-xl transition-colors disabled:opacity-50"
+                  className="px-4 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-100 rounded-xl transition-colors disabled:opacity-50 whitespace-nowrap"
                 >
                   Cancel
                 </button>
-                <button
-                  type="submit"
-                  onClick={() => setKeepOpenOnSave(true)}
-                  disabled={saving}
-                  className="flex items-center gap-2 px-4 py-2.5 border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-700 rounded-xl text-sm font-semibold transition-colors disabled:opacity-50"
-                >
-                  {saving && keepOpenOnSave ? (
-                    <>
-                      <Loader2 size={16} className="animate-spin-slow" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Plus size={16} />
-                      <span>Save &amp; Add Another</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="submit"
-                  onClick={() => setKeepOpenOnSave(false)}
-                  disabled={saving}
-                  className="flex items-center gap-2 px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50"
-                >
-                  {saving && !keepOpenOnSave ? (
-                    <>
-                      <Loader2 size={16} className="animate-spin-slow" />
-                      <span>Recording...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Plus size={16} />
-                      <span>Save Expense</span>
-                    </>
-                  )}
-                </button>
+                {editingExpense ? (
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="flex items-center gap-1.5 px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {saving ? (
+                      <>
+                        <Loader2 size={16} className="animate-spin-slow" />
+                        <span>Updating...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pencil size={15} />
+                        <span>Update Expense</span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="submit"
+                      onClick={() => setKeepOpenOnSave(true)}
+                      disabled={saving}
+                      className="flex items-center gap-1.5 px-4 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {saving && keepOpenOnSave ? (
+                        <>
+                          <Loader2 size={16} className="animate-spin-slow" />
+                          <span>Saving...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus size={16} />
+                          <span>Add More</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="submit"
+                      onClick={() => setKeepOpenOnSave(false)}
+                      disabled={saving}
+                      className="flex items-center gap-1.5 px-4 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {saving && !keepOpenOnSave ? (
+                        <>
+                          <Loader2 size={16} className="animate-spin-slow" />
+                          <span>Recording...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus size={16} />
+                          <span>Save Expense</span>
+                        </>
+                      )}
+                    </button>
+                  </>
+                )}
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
+      {/* Delete Confirmation Modal (2-step with login password) */}
       {expenseToDelete && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm overflow-hidden animate-fade-in p-6">
+          <form onSubmit={handleConfirmDelete} className="bg-white rounded-2xl shadow-xl w-full max-w-sm overflow-hidden animate-fade-in p-6">
             <div className="flex items-center justify-center w-12 h-12 rounded-full bg-red-100 text-red-600 mx-auto mb-4">
               <AlertTriangle size={24} />
             </div>
@@ -791,13 +917,38 @@ export default function Spend() {
               Delete Expense?
             </h3>
 
-            <p className="text-sm text-gray-500 text-center mb-5">
+            <p className="text-sm text-gray-500 text-center mb-4">
               Are you sure you want to delete the expense of{' '}
               <span className="font-bold text-gray-900">
                 Rs. {fmt(expenseToDelete.amount)}
               </span>{' '}
               for <span className="italic text-gray-700 font-medium">"{expenseToDelete.description}"</span>? This will remove it permanently from your records.
             </p>
+
+            {deleteError && (
+              <div className="mb-3 p-2.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl font-medium">
+                {deleteError}
+              </div>
+            )}
+
+            <div className="mb-5">
+              <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                Login Password <span className="text-red-500">*</span>
+              </label>
+              <div className="relative">
+                <Lock size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                <input
+                  type="password"
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  required
+                  autoFocus
+                  placeholder="Enter login password to confirm"
+                  autoComplete="current-password"
+                  className="w-full pl-9 pr-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-transparent bg-gray-50/50"
+                />
+              </div>
+            </div>
 
             <div className="flex items-center gap-3">
               <button
@@ -809,9 +960,8 @@ export default function Spend() {
                 Cancel
               </button>
               <button
-                type="button"
-                onClick={handleConfirmDelete}
-                disabled={deleting}
+                type="submit"
+                disabled={deleting || !deletePassword}
                 className="flex-1 flex items-center justify-center gap-2 py-2.5 px-4 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-xl transition-colors shadow-sm disabled:opacity-50"
               >
                 {deleting ? (
@@ -827,7 +977,7 @@ export default function Spend() {
                 )}
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
 
