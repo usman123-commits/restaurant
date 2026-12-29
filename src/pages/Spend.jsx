@@ -142,8 +142,6 @@ export default function Spend() {
   const [paymentMethod, setPaymentMethod] = useState('Cash');
   const [spendDate, setSpendDate] = useState(getTodayStr);
   const [saving, setSaving] = useState(false);
-  const [keepOpenOnSave, setKeepOpenOnSave] = useState(false);
-  const [savedNotice, setSavedNotice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   // Every filter is part of the URL: the server filters/paginates, and each
@@ -200,8 +198,6 @@ export default function Spend() {
     setSelectedItem('');
     setPaymentMethod('Cash');
     setSpendDate(getTodayStr());
-    setKeepOpenOnSave(false);
-    setSavedNotice('');
     setErrorMsg('');
     setIsModalOpen(true);
   };
@@ -215,8 +211,6 @@ export default function Spend() {
     setSelectedItem('');
     setPaymentMethod(item.paymentMethod || 'Cash');
     setSpendDate(toLocalDateStr(item.timestamp));
-    setKeepOpenOnSave(false);
-    setSavedNotice('');
     setErrorMsg('');
     setIsModalOpen(true);
   };
@@ -255,7 +249,6 @@ export default function Spend() {
 
     setSaving(true);
     setErrorMsg('');
-    setSavedNotice('');
 
     try {
       const now = new Date();
@@ -300,17 +293,9 @@ export default function Spend() {
         invalidateCache('/api/analytics');
         ['/api/insights?days=7', '/api/insights?days=30', '/api/insights?days=90'].forEach(invalidateCache);
         await revalidate();
-        if (!isEditing && keepOpenOnSave) {
-          // Keep category, payment method, and date; clear item/description/amount for the next entry
-          setDescription('');
-          setAmount('');
-          setSelectedItem('');
-          setSavedNotice(`Added "${description.trim()}" (Rs. ${fmt(numAmount)}) to ${category}.`);
-        } else {
-          setIsModalOpen(false);
-          setEditingExpense(null);
-          setEditPassword('');
-        }
+        setIsModalOpen(false);
+        setEditingExpense(null);
+        setEditPassword('');
       } else {
         setErrorMsg(data.error || (isEditing ? 'Failed to update expense.' : 'Failed to record spend.'));
       }
@@ -682,11 +667,6 @@ export default function Spend() {
                   {errorMsg}
                 </div>
               )}
-              {savedNotice && (
-                <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs rounded-lg font-medium">
-                  {savedNotice}
-                </div>
-              )}
 
               {/* Amount */}
               <div>
@@ -860,44 +840,23 @@ export default function Spend() {
                     )}
                   </button>
                 ) : (
-                  <>
-                    <button
-                      type="submit"
-                      onClick={() => setKeepOpenOnSave(true)}
-                      disabled={saving}
-                      className="flex items-center gap-1.5 px-4 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50 whitespace-nowrap"
-                    >
-                      {saving && keepOpenOnSave ? (
-                        <>
-                          <Loader2 size={16} className="animate-spin-slow" />
-                          <span>Saving...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Plus size={16} />
-                          <span>Add More</span>
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="submit"
-                      onClick={() => setKeepOpenOnSave(false)}
-                      disabled={saving}
-                      className="flex items-center gap-1.5 px-4 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50 whitespace-nowrap"
-                    >
-                      {saving && !keepOpenOnSave ? (
-                        <>
-                          <Loader2 size={16} className="animate-spin-slow" />
-                          <span>Recording...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Plus size={16} />
-                          <span>Save Expense</span>
-                        </>
-                      )}
-                    </button>
-                  </>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="flex items-center gap-1.5 px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-sm font-semibold transition-colors shadow-sm disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {saving ? (
+                      <>
+                        <Loader2 size={16} className="animate-spin-slow" />
+                        <span>Recording...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus size={16} />
+                        <span>Save Expense</span>
+                      </>
+                    )}
+                  </button>
                 )}
               </div>
             </form>
