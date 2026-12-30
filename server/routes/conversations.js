@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { Conversation, Feedback, ConversationRead, BotConfig } from '../models.js';
 import { clampLimit, parseCursor, fetchPage, escapeRegex } from '../lib/paging.js';
+import { userFilter, userIdOf } from '../lib/tenant.js';
 
 const router = Router();
 
@@ -12,10 +13,10 @@ const customerMessageMatch = {
   profileName: { $nin: ['', null, BOT_NAME] },
 };
 
-async function customerNamesByPhone(phones) {
+async function customerNamesByPhone(scope, phones) {
   if (!phones.length) return {};
   const rows = await Conversation.aggregate([
-    { $match: { phone: { $in: phones }, ...customerMessageMatch } },
+    { $match: { ...scope, phone: { $in: phones }, ...customerMessageMatch } },
     { $sort: { timestamp: -1 } },
     { $group: { _id: '$phone', profileName: { $first: '$profileName' } } },
   ]);
@@ -26,26 +27,28 @@ async function customerNamesByPhone(phones) {
 
 // When unread tracking started. Set once, on first use, so a fresh deploy doesn't
 // flag every message ever logged as unread.
-let unreadSinceCache = null;
-async function unreadSince() {
-  if (unreadSinceCache) return unreadSinceCache;
+const unreadSinceCache = new Map();
+async function unreadSince(scope) {
+  const cacheKey = String(scope.userId);
+  if (unreadSinceCache.has(cacheKey)) return unreadSinceCache.get(cacheKey);
   const now = new Date().toISOString();
   const doc = await BotConfig.findOneAndUpdate(
-    { key: 'UNREAD_SINCE' },
-    { $setOnInsert: { key: 'UNREAD_SINCE', value: now } },
+    { ...scope, key: 'UNREAD_SINCE' },
+    { $setOnInsert: { ...scope, key: 'UNREAD_SINCE', value: now } },
     { upsert: true, returnDocument: 'after' }
   ).lean();
   const t = new Date(doc?.value || now);
-  unreadSinceCache = isNaN(t) ? new Date(now) : t;
-  return unreadSinceCache;
+  const val = isNaN(t) ? new Date(now) : t;
+  unreadSinceCache.set(cacheKey, val);
+  return val;
 }
 
 // { phone: Date } -- effective "read up to" for each phone.
-async function lastReadByPhone(phones) {
+async function lastReadByPhone(scope, phones) {
   if (!phones.length) return {};
   const [since, rows] = await Promise.all([
-    unreadSince(),
-    ConversationRead.find({ phone: { $in: phones } }, { phone: 1, lastReadAt: 1 }).lean(),
+    unreadSince(scope),
+    ConversationRead.find({ ...scope, phone: { $in: phones } }, { phone: 1, lastReadAt: 1 }).lean(),
   ]);
   const map = Object.fromEntries(phones.map((p) => [p, since]));
   for (const r of rows) if (r.lastReadAt > map[r.phone]) map[r.phone] = r.lastReadAt;
@@ -53,37 +56,38 @@ async function lastReadByPhone(phones) {
 }
 
 // { phone: n } -- customer messages newer than each phone's read point.
-async function unreadCounts(readMap) {
+async function unreadCounts(scope, readMap) {
   const phones = Object.keys(readMap);
   if (!phones.length) return {};
   const rows = await Conversation.aggregate([
-    { $match: { $or: phones.map((p) => ({ phone: p, timestamp: { $gt: readMap[p] } })), ...customerMessageMatch } },
+    { $match: { ...scope, $or: phones.map((p) => ({ phone: p, timestamp: { $gt: readMap[p] } })), ...customerMessageMatch } },
     { $group: { _id: '$phone', n: { $sum: 1 } } },
   ]);
   return Object.fromEntries(rows.map((r) => [r._id, r.n]));
 }
 
 // Phones whose number or customer name contains `q` (null = no search).
-async function phonesMatching(q) {
+async function phonesMatching(scope, q) {
   const term = String(q || '').trim().slice(0, 100);
   if (!term) return null;
   const re = new RegExp(escapeRegex(term), 'i');
-  const byName = await Conversation.distinct('phone', { ...customerMessageMatch, profileName: re });
+  const byName = await Conversation.distinct('phone', { ...scope, ...customerMessageMatch, profileName: re });
   return { $or: [{ phone: re }, { phone: { $in: byName } }] };
 }
 
 // GET /api/conversations?limit=20&offset=0&q=
 router.get('/', async (req, res) => {
   try {
+    const scope  = userFilter(req);
     const limit  = clampLimit(req.query.limit, 20, 100);
     const offset = Math.max(0, parseInt(req.query.offset || '0', 10) || 0);
-    const match  = await phonesMatching(req.query.q);
+    const match  = await phonesMatching(scope, req.query.q);
 
     // Latest message per phone. Sorting on the { phone, timestamp } index lets
     // MongoDB jump to the newest message of each phone (DISTINCT_SCAN) instead of
     // reading and sorting every message ever logged.
     const [agg] = await Conversation.aggregate([
-      ...(match ? [{ $match: match }] : []),
+      { $match: match ? { ...scope, ...match } : scope },
       { $sort: { phone: 1, timestamp: -1, _id: -1 } },
       {
         $group: {
@@ -106,16 +110,16 @@ router.get('/', async (req, res) => {
     const phones = pageRows.map((c) => c._id);
 
     // Names, message counts and unread counts only for the 20 phones on this page.
-    const readMap = await lastReadByPhone(phones);
+    const readMap = await lastReadByPhone(scope, phones);
     const [names, countRows, unread] = await Promise.all([
-      customerNamesByPhone(phones),
+      customerNamesByPhone(scope, phones),
       phones.length
         ? Conversation.aggregate([
-            { $match: { phone: { $in: phones } } },
+            { $match: { ...scope, phone: { $in: phones } } },
             { $group: { _id: '$phone', n: { $sum: 1 } } },
           ])
         : [],
-      unreadCounts(readMap),
+      unreadCounts(scope, readMap),
     ]);
     const counts = Object.fromEntries(countRows.map((r) => [r._id, r.n]));
 
@@ -140,24 +144,25 @@ router.get('/', async (req, res) => {
 // in chronological order, plus `nextCursor` for loading the page before that.
 router.get('/:phone', async (req, res) => {
   try {
+    const scope = userFilter(req);
     const { phone } = req.params;
     const limit = clampLimit(req.query.limit, 20, 100);
     const cursor = parseCursor(req.query.before);
 
     const [page, total, names, readMap] = await Promise.all([
-      fetchPage(Conversation, { phone }, { limit, cursor }),
-      Conversation.countDocuments({ phone }),
-      customerNamesByPhone([phone]),
-      lastReadByPhone([phone]),
+      fetchPage(Conversation, { ...scope, phone }, { limit, cursor }),
+      Conversation.countDocuments({ ...scope, phone }),
+      customerNamesByPhone(scope, [phone]),
+      lastReadByPhone(scope, [phone]),
     ]);
     // Read point and unread count as they were BEFORE this visit, so the page can draw the
     // "N unread messages" divider; the page then marks the conversation read (POST /read).
-    const unread = cursor ? null : (await unreadCounts(readMap))[phone] || 0;
+    const unread = cursor ? null : (await unreadCounts(scope, readMap))[phone] || 0;
 
     const messages = page.items.reverse();
     const { hasMore, nextCursor } = page;
     // bot replies reported as wrong on this page (Report button)
-    const reports = await Feedback.find({ conversationId: { $in: messages.map((m) => String(m._id)) } }, { conversationId: 1, note: 1 }).lean();
+    const reports = await Feedback.find({ ...scope, conversationId: { $in: messages.map((m) => String(m._id)) } }, { conversationId: 1, note: 1 }).lean();
     const reported = new Map(reports.map((r) => [r.conversationId, r.note]));
     for (const m of messages) {
       if (reported.has(String(m._id))) m.report = { note: reported.get(String(m._id)) };
@@ -183,12 +188,13 @@ router.get('/:phone', async (req, res) => {
 // and never past "now" (so a wrong client clock can't hide future messages).
 router.post('/:phone/read', async (req, res) => {
   try {
+    const scope = userFilter(req);
     const { phone } = req.params;
     const now = new Date();
     let upTo = new Date(req.body?.upTo ?? now);
     if (isNaN(upTo) || upTo > now) upTo = now;
     // $max only ever moves lastReadAt forward (and sets it on a new row).
-    await ConversationRead.updateOne({ phone }, { $max: { lastReadAt: upTo } }, { upsert: true });
+    await ConversationRead.updateOne({ ...scope, phone }, { $max: { lastReadAt: upTo }, $setOnInsert: { userId: userIdOf(req), phone } }, { upsert: true });
     res.json({ success: true });
   } catch (err) {
     console.error('Error marking conversation read:', err.message);

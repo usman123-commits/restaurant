@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { Handoff } from '../models.js';
 import { HANDOFF_REASON_KEYS, OTHER_REASON, isKnownReason } from '../shared/handoffReasons.js';
 import { clampLimit, parseCursor, fetchPage, timeRange, and } from '../lib/paging.js';
+import { userFilter, userIdOf } from '../lib/tenant.js';
 
 const router = Router();
 
@@ -28,16 +29,16 @@ function parseStatus(raw) {
 }
 
 // Per-reason counts for the given status + date, and per-status counts for the given reason + date.
-async function counts(query) {
+async function counts(scope, query) {
   const range = timeRange(query.from, query.to);
   const status = parseStatus(query.status);
   const [byReason, byStatus] = await Promise.all([
     Handoff.aggregate([
-      { $match: and(range, statusFilter(status)) },
+      { $match: and(scope, range, statusFilter(status)) },
       { $group: { _id: { $cond: [{ $in: ['$reason', HANDOFF_REASON_KEYS] }, '$reason', OTHER_REASON.key] }, n: { $sum: 1 } } },
     ]),
     Handoff.aggregate([
-      { $match: and(range, reasonFilter(query.reason)) },
+      { $match: and(scope, range, reasonFilter(query.reason)) },
       { $group: { _id: { $cond: [{ $eq: ['$status', 'resolved'] }, 'resolved', 'active'] }, n: { $sum: 1 } } },
     ]),
   ]);
@@ -48,10 +49,10 @@ async function counts(query) {
   return { reasonCounts, statusCounts };
 }
 
-async function reasonPage(reason, query, cursor) {
+async function reasonPage(scope, reason, query, cursor) {
   const status = parseStatus(query.status);
   const limit = status === 'active' ? ACTIVE_LIMIT : clampLimit(query.limit, 20, 100);
-  const filter = and(timeRange(query.from, query.to), statusFilter(status), reasonFilter(reason));
+  const filter = and(scope, timeRange(query.from, query.to), statusFilter(status), reasonFilter(reason));
   const page = await fetchPage(Handoff, filter, { limit, cursor });
   return { handoffs: page.items, hasMore: page.hasMore, nextCursor: page.nextCursor };
 }
@@ -61,14 +62,15 @@ async function reasonPage(reason, query, cursor) {
 // Without `limit` it returns the legacy plain array of every handoff.
 router.get('/', async (req, res) => {
   try {
+    const scope = userFilter(req);
     if (req.query.limit === undefined) {
-      const handoffs = await Handoff.find().sort({ timestamp: -1 }).lean();
+      const handoffs = await Handoff.find(scope).sort({ timestamp: -1 }).lean();
       return res.json(handoffs);
     }
     const cursor = parseCursor(req.query.before);
     const [page, c] = await Promise.all([
-      reasonPage(req.query.reason, req.query, cursor),
-      cursor ? null : counts(req.query),
+      reasonPage(scope, req.query.reason, req.query, cursor),
+      cursor ? null : counts(scope, req.query),
     ]);
     res.json({ ...page, ...(c || {}) });
   } catch (err) {
@@ -82,9 +84,10 @@ router.get('/', async (req, res) => {
 // First page of every reason tab in one request, so the dashboard can pre-fill its cache.
 router.get('/tabs', async (req, res) => {
   try {
-    const pages = await Promise.all(REASON_TABS.map((r) => reasonPage(r, req.query, null)));
+    const scope = userFilter(req);
+    const pages = await Promise.all(REASON_TABS.map((r) => reasonPage(scope, r, req.query, null)));
     // Per-status counts depend on the reason, so compute them per tab.
-    const perTab = await Promise.all(REASON_TABS.map((r) => counts({ ...req.query, reason: r })));
+    const perTab = await Promise.all(REASON_TABS.map((r) => counts(scope, { ...req.query, reason: r })));
     res.json(Object.fromEntries(REASON_TABS.map((r, i) => [r, { ...pages[i], ...perTab[i] }])));
   } catch (err) {
     console.error('Error fetching handoff tabs:', err.message);
@@ -97,7 +100,7 @@ router.get('/tabs', async (req, res) => {
 // so they don't download the whole handoff history.
 router.get('/active-phones', async (req, res) => {
   try {
-    const phones = await Handoff.distinct('phone', { status: { $ne: 'resolved' } });
+    const phones = await Handoff.distinct('phone', { ...userFilter(req), status: { $ne: 'resolved' } });
     res.json({ phones: phones.map(String) });
   } catch (err) {
     console.error('Error fetching active handoff phones:', err.message);
@@ -124,6 +127,7 @@ router.post('/', async (req, res) => {
     }
 
     const handoff = await Handoff.create({
+      userId: userIdOf(req),
       phone,
       profileName,
       reason,
@@ -144,8 +148,8 @@ router.patch('/:id/resolve', async (req, res) => {
   try {
     const { id } = req.params;
 
-    const handoff = await Handoff.findByIdAndUpdate(
-      id,
+    const handoff = await Handoff.findOneAndUpdate(
+      { _id: id, ...userFilter(req) },
       { status: 'resolved', resolvedAt: new Date() },
       { new: true }
     );

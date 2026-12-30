@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import { MenuItem } from '../models.js';
+import { userFilter, userIdOf } from '../lib/tenant.js';
 
 const router = Router();
 
@@ -74,7 +75,7 @@ router.post('/cloudinary-sign', (req, res) => {
 // GET /api/menu - all menu items
 router.get('/', async (req, res) => {
   try {
-    const items = await MenuItem.find().sort({ category: 1, item: 1 }).lean();
+    const items = await MenuItem.find(userFilter(req)).sort({ category: 1, item: 1 }).lean();
     res.json(items);
   } catch (err) {
     console.error('Error fetching menu:', err.message);
@@ -92,6 +93,7 @@ router.post('/', async (req, res) => {
     }
 
     const menuItem = await MenuItem.create({
+      userId:      userIdOf(req),
       category,
       item,
       price: Number(price),
@@ -111,14 +113,16 @@ router.post('/', async (req, res) => {
 router.patch('/:id', async (req, res) => {
   try {
     const { id } = req.params;
+    const scope = userFilter(req);
     const updates = { ...req.body };
+    delete updates.userId;
 
     // Coerce types properly
     if (updates.price !== undefined) updates.price = Number(updates.price);
     if (updates.available !== undefined) updates.available = updates.available === 'true' || updates.available === true;
 
-    const existing = updates.image_url !== undefined ? await MenuItem.findById(id).lean() : null;
-    const menuItem = await MenuItem.findByIdAndUpdate(id, updates, { new: true });
+    const existing = updates.image_url !== undefined ? await MenuItem.findOne({ _id: id, ...scope }).lean() : null;
+    const menuItem = await MenuItem.findOneAndUpdate({ _id: id, ...scope }, updates, { new: true });
     if (!menuItem) {
       return res.status(404).json({ error: 'Menu item not found' });
     }
@@ -138,7 +142,7 @@ router.patch('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const result = await MenuItem.findByIdAndDelete(id);
+    const result = await MenuItem.findOneAndDelete({ _id: id, ...userFilter(req) });
     if (!result) {
       return res.status(404).json({ error: 'Menu item not found' });
     }

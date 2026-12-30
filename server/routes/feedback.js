@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { Conversation, Feedback } from '../models.js';
+import { userFilter, userIdOf } from '../lib/tenant.js';
 
 // "Report wrong reply" on a bot message (Conversations page). The report keeps the customer's
 // message, the bot's reply, what the staff says was wrong, and the bot's turn id (its full trace:
@@ -26,23 +27,26 @@ async function turnIdFor(msg) {
 // Reporting the same message again updates the note.
 router.post('/', async (req, res) => {
   try {
+    const scope = userFilter(req);
+    const uid = userIdOf(req);
     const { conversationId, note = '' } = req.body || {};
     if (!mongoose.isValidObjectId(conversationId)) return res.status(400).json({ error: 'Unknown message' });
     // raw document: turnId is written by the bot and may be missing from older messages
-    const msg = await Conversation.collection.findOne({ _id: new mongoose.Types.ObjectId(conversationId) });
+    const msg = await Conversation.collection.findOne({ _id: new mongoose.Types.ObjectId(conversationId), ...scope });
     if (!msg || !(msg.role === 'assistant' || msg.profileName === 'BOT')) {
       return res.status(400).json({ error: 'Only bot replies can be reported' });
     }
     const customer = await Conversation.collection
-      .find({ phone: msg.phone, role: { $ne: 'assistant' }, profileName: { $ne: 'BOT' }, timestamp: { $lte: msg.timestamp } })
+      .find({ ...scope, phone: msg.phone, role: { $ne: 'assistant' }, profileName: { $ne: 'BOT' }, timestamp: { $lte: msg.timestamp } })
       .sort({ timestamp: -1 })
       .limit(1)
       .next();
     const report = await Feedback.findOneAndUpdate(
-      { conversationId: String(msg._id) },
+      { ...scope, conversationId: String(msg._id) },
       {
         $set: { note: String(note).trim().slice(0, 1000) },
         $setOnInsert: {
+          userId: uid,
           turnId: await turnIdFor(msg),
           phone: msg.phone,
           profileName: customer?.profileName || '',
@@ -64,7 +68,7 @@ router.post('/', async (req, res) => {
 // DELETE /api/feedback/:conversationId -> undo a report
 router.delete('/:conversationId', async (req, res) => {
   try {
-    await Feedback.deleteOne({ conversationId: String(req.params.conversationId) });
+    await Feedback.deleteOne({ ...userFilter(req), conversationId: String(req.params.conversationId) });
     res.json({ success: true });
   } catch (err) {
     console.error('Error removing report:', err.message);

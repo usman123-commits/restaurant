@@ -6,9 +6,20 @@ const { Schema } = mongoose;
 
 // bufferCommands: false → fail immediately if DB not connected (no silent 10s hang)
 const schemaOpts = { timestamps: true, bufferCommands: false };
+const userIdField = { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true };
+
+// ─── User (Restaurant Account) ───────────────────────────────────────────────
+const userSchema = new Schema({
+  username:       { type: String, required: true, unique: true, lowercase: true, trim: true },
+  passwordHash:   { type: String, required: true },
+  restaurantName: { type: String, default: 'OTTO Food on Wheels' },
+}, schemaOpts);
+
+export const User = mongoose.models.User || mongoose.model('User', userSchema);
 
 // ─── MenuItem ────────────────────────────────────────────────────────────────
 const menuItemSchema = new Schema({
+  userId:      userIdField,
   category:    { type: String, required: true },
   item:        { type: String, required: true },
   price:       { type: Number, required: true },
@@ -21,7 +32,8 @@ export const MenuItem = mongoose.models.MenuItem || mongoose.model('MenuItem', m
 
 // ─── Order ───────────────────────────────────────────────────────────────────
 const orderSchema = new Schema({
-  orderId:         { type: String, required: true, unique: true },
+  userId:          userIdField,
+  orderId:         { type: String, required: true },
   timestamp:       { type: Date, default: Date.now },
   phone:           { type: String, default: 'not_provided' },
   profileName:     { type: String, default: 'Dine-In Customer' },
@@ -41,14 +53,16 @@ const orderSchema = new Schema({
   notes:           { type: String, default: '' },
 }, schemaOpts);
 
-// Keyset pagination (server/lib/paging.js).
-orderSchema.index({ timestamp: -1, _id: -1 });
-orderSchema.index({ status: 1, timestamp: -1, _id: -1 });
+// Keyset pagination (server/lib/paging.js) + per-account orderId uniqueness.
+orderSchema.index({ userId: 1, orderId: 1 }, { unique: true });
+orderSchema.index({ userId: 1, timestamp: -1, _id: -1 });
+orderSchema.index({ userId: 1, status: 1, timestamp: -1, _id: -1 });
 
 export const Order = mongoose.models.Order || mongoose.model('Order', orderSchema);
 
 // ─── Conversation ─────────────────────────────────────────────────────────────
 const conversationSchema = new Schema({
+  userId:      userIdField,
   phone:       { type: String, required: true, index: true },
   profileName: { type: String, default: '' },
   message:     { type: String, default: '' },
@@ -59,12 +73,13 @@ const conversationSchema = new Schema({
 }, schemaOpts);
 
 // Serves "latest N messages for a phone" and the cursor for "load older".
-conversationSchema.index({ phone: 1, timestamp: -1, _id: -1 });
+conversationSchema.index({ userId: 1, phone: 1, timestamp: -1, _id: -1 });
 
 export const Conversation = mongoose.models.Conversation || mongoose.model('Conversation', conversationSchema);
 
 // ─── Handoff ─────────────────────────────────────────────────────────────────
 const handoffSchema = new Schema({
+  userId:      userIdField,
   timestamp:   { type: Date, default: Date.now },
   phone:       { type: String, required: true },
   profileName: { type: String, default: '' },
@@ -79,13 +94,14 @@ const handoffSchema = new Schema({
 }, schemaOpts);
 
 // Keyset pagination (server/lib/paging.js) and the active-phones lookup.
-handoffSchema.index({ timestamp: -1, _id: -1 });
-handoffSchema.index({ status: 1, timestamp: -1, _id: -1 });
+handoffSchema.index({ userId: 1, timestamp: -1, _id: -1 });
+handoffSchema.index({ userId: 1, status: 1, timestamp: -1, _id: -1 });
 
 export const Handoff = mongoose.models.Handoff || mongoose.model('Handoff', handoffSchema);
 
 // ─── Spend ───────────────────────────────────────────────────────────────────
 const spendSchema = new Schema({
+  userId:        userIdField,
   timestamp:     { type: Date, default: Date.now },
   description:   { type: String, required: true },
   category:      { type: String, default: 'Other' },
@@ -94,7 +110,7 @@ const spendSchema = new Schema({
 }, schemaOpts);
 
 // Keyset pagination (server/lib/paging.js).
-spendSchema.index({ timestamp: -1, _id: -1 });
+spendSchema.index({ userId: 1, timestamp: -1, _id: -1 });
 
 export const Spend = mongoose.models.Spend || mongoose.model('Spend', spendSchema);
 
@@ -103,9 +119,12 @@ export const Spend = mongoose.models.Spend || mongoose.model('Spend', spendSchem
 // Customer messages newer than lastReadAt are unread. A phone without a row counts
 // as read up to the moment unread tracking started (botconfigs UNREAD_SINCE).
 const conversationReadSchema = new Schema({
-  phone:      { type: String, required: true, unique: true },
+  userId:     userIdField,
+  phone:      { type: String, required: true },
   lastReadAt: { type: Date, required: true },
 }, schemaOpts);
+
+conversationReadSchema.index({ userId: 1, phone: 1 }, { unique: true });
 
 export const ConversationRead = mongoose.models.ConversationRead || mongoose.model('ConversationRead', conversationReadSchema);
 
@@ -113,17 +132,21 @@ export const ConversationRead = mongoose.models.ConversationRead || mongoose.mod
 // Numbers the WhatsApp bot ignores (managed in Handoffs -> Blocked numbers).
 // phone: digits with country code, as WhatsApp sends it ("923115185775").
 const blockedNumberSchema = new Schema({
-  phone:       { type: String, required: true, unique: true },
+  userId:      userIdField,
+  phone:       { type: String, required: true },
   profileName: { type: String, default: '' },
   note:        { type: String, default: '' },
 }, schemaOpts);
+
+blockedNumberSchema.index({ userId: 1, phone: 1 }, { unique: true });
 
 export const BlockedNumber = mongoose.models.BlockedNumber || mongoose.model('BlockedNumber', blockedNumberSchema);
 
 // ─── Feedback ─────────────────────────────────────────────────────────────────
 // A bot reply the restaurant reported as wrong (Conversations page). Reviewed in the Zelvop console.
 const feedbackSchema = new Schema({
-  conversationId:  { type: String, required: true, unique: true }, // the bot message
+  userId:          userIdField,
+  conversationId:  { type: String, required: true }, // the bot message
   turnId:          { type: String, default: null },  // the bot's trace (turns collection)
   phone:           { type: String, default: '' },
   profileName:     { type: String, default: '' },
@@ -134,13 +157,18 @@ const feedbackSchema = new Schema({
   source:          { type: String, default: 'dashboard' },
 }, { ...schemaOpts, collection: 'feedback' });
 
+feedbackSchema.index({ userId: 1, conversationId: 1 }, { unique: true });
+
 export const Feedback = mongoose.models.Feedback || mongoose.model('Feedback', feedbackSchema);
 
 // ─── BotConfig ───────────────────────────────────────────────────────────────
 const botConfigSchema = new Schema({
-  key:   { type: String, required: true, unique: true },
-  value: { type: String, default: '' },
+  userId: userIdField,
+  key:    { type: String, required: true },
+  value:  { type: String, default: '' },
 }, schemaOpts);
+
+botConfigSchema.index({ userId: 1, key: 1 }, { unique: true });
 
 export const BotConfig = mongoose.models.BotConfig || mongoose.model('BotConfig', botConfigSchema);
 
@@ -148,19 +176,25 @@ export const BotConfig = mongoose.models.BotConfig || mongoose.model('BotConfig'
 // Delivery areas stored as individual documents (one per area) so external
 // services can query the `locations` collection directly.
 const locationSchema = new Schema({
-  name:    { type: String, required: true, unique: true },
+  userId:  userIdField,
+  name:    { type: String, required: true },
   charge:  { type: Number, required: true },
   minutes: { type: Number, default: null },
   aliases: { type: [String], default: [] },
 }, schemaOpts);
+
+locationSchema.index({ userId: 1, name: 1 }, { unique: true });
 
 export const Location = mongoose.models.Location || mongoose.model('Location', locationSchema);
 
 // ─── SpendCategory ───────────────────────────────────────────────────────────
 // Client-managed spend categories and predefined items inside each category.
 const spendCategorySchema = new Schema({
-  name:  { type: String, required: true, unique: true },
-  items: [{ name: { type: String, required: true }, defaultPrice: { type: Number, default: 0 } }],
+  userId: userIdField,
+  name:   { type: String, required: true },
+  items:  [{ name: { type: String, required: true }, defaultPrice: { type: Number, default: 0 } }],
 }, schemaOpts);
+
+spendCategorySchema.index({ userId: 1, name: 1 }, { unique: true });
 
 export const SpendCategory = mongoose.models.SpendCategory || mongoose.model('SpendCategory', spendCategorySchema);

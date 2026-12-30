@@ -3,6 +3,8 @@ import { Order, Conversation } from '../models.js';
 import { ORDER_TABS, ORDER_TYPES, getTab, tabMongoFilter } from '../shared/orderTabs.js';
 import { normalizePaymentMethod } from '../shared/paymentMethods.js';
 import { clampLimit, parseCursor, fetchPage, timeRange, searchFilter, escapeRegex, and } from '../lib/paging.js';
+import { userFilter, userIdOf } from '../lib/tenant.js';
+import { verifyUserPassword } from '../lib/passwords.js';
 
 const router = Router();
 
@@ -11,9 +13,9 @@ const ACTIVE_TAB_LIMIT = 500;
 
 const SEARCH_FIELDS = ['orderId', 'profileName', 'phone', 'items.name', 'deliveryAddress', 'notes'];
 
-function baseFilter(query) {
-  // Date + search apply to both the list and the tab counts; the tab only to the list.
-  return and(timeRange(query.from, query.to), searchFilter(query.q, SEARCH_FIELDS));
+function baseFilter(req) {
+  // Date + search + current user apply to both the list and the tab counts; the tab only to the list.
+  return and(userFilter(req), timeRange(req.query.from, req.query.to), searchFilter(req.query.q, SEARCH_FIELDS));
 }
 
 function tabCounts(base) {
@@ -59,12 +61,12 @@ async function tabPage(tab, base, limitParam, cursor) {
 router.get('/', async (req, res) => {
   try {
     if (req.query.limit === undefined) {
-      const orders = await Order.find().sort({ timestamp: -1 }).lean();
+      const orders = await Order.find(userFilter(req)).sort({ timestamp: -1 }).lean();
       return res.json(orders);
     }
 
     const cursor = parseCursor(req.query.before);
-    const base = baseFilter(req.query);
+    const base = baseFilter(req);
     const [page, counts, summary] = await Promise.all([
       tabPage(getTab(req.query.tab), base, req.query.limit, cursor),
       cursor ? null : tabCounts(base),
@@ -83,7 +85,7 @@ router.get('/', async (req, res) => {
 // and switching tabs is instant. Counts are computed once and shared.
 router.get('/tabs', async (req, res) => {
   try {
-    const base = baseFilter(req.query);
+    const base = baseFilter(req);
     const [pages, counts, summary] = await Promise.all([
       Promise.all(ORDER_TABS.map((tab) => tabPage(tab, base, req.query.limit, null))),
       tabCounts(base),
@@ -121,7 +123,7 @@ router.get('/customers', async (req, res) => {
     if (!clauses.length) return res.json({ customers: [] });
 
     const validPhone = { $regex: /\d{7,}/, $not: /dine|not_provided/i };
-    const matchFilter = { phone: validPhone, ...(clauses.length === 1 ? clauses[0] : { $or: clauses }) };
+    const matchFilter = { ...userFilter(req), phone: validPhone, ...(clauses.length === 1 ? clauses[0] : { $or: clauses }) };
 
     const [orderMatches, convMatches] = await Promise.all([
       Order.aggregate([
@@ -214,6 +216,7 @@ router.post('/', async (req, res) => {
     const finalPhone = phone && phone.trim() ? phone.trim() : 'not_provided';
 
     const order = await Order.create({
+      userId: userIdOf(req),
       orderId,
       timestamp,
       phone: finalPhone,
@@ -247,7 +250,7 @@ router.patch('/:orderId/status', async (req, res) => {
       return res.status(400).json({ error: 'Status is required' });
     }
 
-    const order = await Order.findOne({ orderId });
+    const order = await Order.findOne({ ...userFilter(req), orderId });
     if (!order) {
       return res.status(404).json({ error: 'Order not found' });
     }
@@ -283,13 +286,14 @@ router.patch('/:orderId/status', async (req, res) => {
   }
 });
 
-function checkPassword(req, res) {
+async function checkPassword(req, res) {
   const password = req.body?.password;
   if (!password) {
     res.status(400).json({ error: 'Password is required' });
     return false;
   }
-  if (password !== process.env.DASHBOARD_PASSWORD) {
+  const ok = await verifyUserPassword(req.user?.userId, password);
+  if (!ok) {
     res.status(401).json({ error: 'Invalid password' });
     return false;
   }
@@ -299,10 +303,10 @@ function checkPassword(req, res) {
 // PUT /api/orders/:orderId - update an existing order (requires dashboard login password)
 router.put('/:orderId', async (req, res) => {
   try {
-    if (!checkPassword(req, res)) return;
+    if (!(await checkPassword(req, res))) return;
 
     const { orderId } = req.params;
-    const order = await Order.findOne({ orderId });
+    const order = await Order.findOne({ ...userFilter(req), orderId });
     if (!order) {
       return res.status(404).json({ error: 'Order not found' });
     }
@@ -385,10 +389,10 @@ router.put('/:orderId', async (req, res) => {
 // DELETE /api/orders/:orderId - delete an order (requires dashboard login password)
 router.delete('/:orderId', async (req, res) => {
   try {
-    if (!checkPassword(req, res)) return;
+    if (!(await checkPassword(req, res))) return;
 
     const { orderId } = req.params;
-    const deleted = await Order.findOneAndDelete({ orderId });
+    const deleted = await Order.findOneAndDelete({ ...userFilter(req), orderId });
     if (!deleted) {
       return res.status(404).json({ error: 'Order not found' });
     }

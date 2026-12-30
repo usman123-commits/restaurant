@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { BotConfig, Location, MenuItem } from '../models.js';
 import { DEFAULT_AREAS, DEFAULT_PAYMENT, validateAreas } from '../shared/deliveryAreas.js';
+import { userFilter, userIdOf } from '../lib/tenant.js';
 
 const router = Router();
 
-async function getConfigMap() {
-  const docs = await BotConfig.find().lean();
+async function getConfigMap(scope) {
+  const docs = await BotConfig.find(scope).lean();
   const map = {};
   for (const doc of docs) {
     map[doc.key] = doc.value;
@@ -13,10 +14,10 @@ async function getConfigMap() {
   return map;
 }
 
-async function setConfigValue(key, value) {
+async function setConfigValue(scope, key, value) {
   await BotConfig.findOneAndUpdate(
-    { key },
-    { value: String(value) },
+    { ...scope, key },
+    { ...scope, key, value: String(value) },
     { upsert: true, new: true }
   );
 }
@@ -24,7 +25,7 @@ async function setConfigValue(key, value) {
 // GET /api/settings
 router.get('/', async (req, res) => {
   try {
-    const map = await getConfigMap();
+    const map = await getConfigMap(userFilter(req));
 
     res.json({
       systemPrompt:       map.SYSTEM_PROMPT          || '',
@@ -53,7 +54,8 @@ router.patch('/', async (req, res) => {
     if (whisperBudget       !== undefined) updates.push(['WHISPER_BUDGET',         String(whisperBudget)]);
     if (whisperSpent        !== undefined) updates.push(['WHISPER_SPENT',          String(whisperSpent)]);
 
-    await Promise.all(updates.map(([key, value]) => setConfigValue(key, value)));
+    const scope = userFilter(req);
+    await Promise.all(updates.map(([key, value]) => setConfigValue(scope, key, value)));
 
     res.json({ success: true });
   } catch (err) {
@@ -68,11 +70,13 @@ router.patch('/', async (req, res) => {
 // were entered as menu items before (category "Delivery charges"; the bot never read those)
 router.get('/bot', async (req, res) => {
   try {
+    const scope = userFilter(req);
+    const uid = userIdOf(req);
     const [payment, locationDocs, areasDoc, menuRows] = await Promise.all([
-      BotConfig.findOne({ key: 'PAYMENT_INFO' }).lean(),
-      Location.find().sort({ _id: 1 }).lean(),
-      BotConfig.findOne({ key: 'DELIVERY_AREAS' }).lean(),
-      MenuItem.find({ category: /^\s*delivery\s*(charges?|fee|fees)?\s*$/i }).lean(),
+      BotConfig.findOne({ ...scope, key: 'PAYMENT_INFO' }).lean(),
+      Location.find(scope).sort({ _id: 1 }).lean(),
+      BotConfig.findOne({ ...scope, key: 'DELIVERY_AREAS' }).lean(),
+      MenuItem.find({ ...scope, category: /^\s*delivery\s*(charges?|fee|fees)?\s*$/i }).lean(),
     ]);
     let savedAreas = locationDocs.length
       ? locationDocs.map(({ name, charge, minutes, aliases }) => ({ name, charge, minutes: minutes ?? null, aliases: aliases || [] }))
@@ -86,6 +90,7 @@ router.get('/bot', async (req, res) => {
           savedAreas = legacy;
           await Location.insertMany(
             legacy.map((a) => ({
+              userId: uid,
               name: a.name,
               charge: Number(a.charge) || 0,
               minutes: a.minutes ?? null,
@@ -115,10 +120,11 @@ router.get('/bot', async (req, res) => {
 // Empty text -> back to the default (cash on delivery).
 router.put('/payment', async (req, res) => {
   try {
+    const scope = userFilter(req);
     const text = String(req.body?.text ?? '').trim();
     if (text.length > 500) return res.status(400).json({ error: 'Keep it under 500 characters' });
-    if (!text) await BotConfig.deleteOne({ key: 'PAYMENT_INFO' });
-    else await setConfigValue('PAYMENT_INFO', text);
+    if (!text) await BotConfig.deleteOne({ ...scope, key: 'PAYMENT_INFO' });
+    else await setConfigValue(scope, 'PAYMENT_INFO', text);
     res.json({ success: true, paymentInfo: text || DEFAULT_PAYMENT, paymentSaved: Boolean(text) });
   } catch (err) {
     console.error('Error saving payment message:', err.message);
@@ -129,15 +135,17 @@ router.put('/payment', async (req, res) => {
 // PUT /api/settings/delivery-areas { areas: [{ name, charge, minutes, aliases }] }
 router.put('/delivery-areas', async (req, res) => {
   try {
+    const scope = userFilter(req);
+    const uid = userIdOf(req);
     const { areas, errors } = validateAreas(req.body?.areas);
     if (errors.length) return res.status(400).json({ error: errors.join('. '), errors });
 
     // Store each area as a document in `locations` and keep `botconfigs.DELIVERY_AREAS` synced for the WhatsApp bot.
-    await Location.deleteMany({});
+    await Location.deleteMany(scope);
     if (areas.length) {
-      await Location.insertMany(areas);
+      await Location.insertMany(areas.map((a) => ({ ...a, userId: uid })));
     }
-    await setConfigValue('DELIVERY_AREAS', JSON.stringify(areas));
+    await setConfigValue(scope, 'DELIVERY_AREAS', JSON.stringify(areas));
 
     res.json({ success: true, deliveryAreas: areas, deliverySaved: true });
   } catch (err) {

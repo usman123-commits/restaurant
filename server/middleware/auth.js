@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
 
-const PUBLIC_PATHS = ['/api/login', '/api/auth/check', '/api/health'];
+const PUBLIC_PATHS = ['/api/login', '/api/register', '/api/auth/check', '/api/health'];
 
 export default function authMiddleware(req, res, next) {
   if (PUBLIC_PATHS.includes(req.path)) {
@@ -14,6 +14,9 @@ export default function authMiddleware(req, res, next) {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    if (!decoded?.userId) {
+      return res.status(401).json({ error: 'Session outdated, please log in again' });
+    }
     req.user = decoded;
     next();
   } catch (err) {

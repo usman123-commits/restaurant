@@ -34,20 +34,26 @@ export default function App() {
   // null = unknown (no hint: wait for the check), true/false = known.
   // With the hint we start as true and let the check correct us.
   const [authenticated, setAuthenticatedState] = useState(() => (readHint() ? true : null));
+  const [user, setUser] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
-  const setAuthenticated = (value) => {
+  const setAuthenticated = (value, userInfo = null) => {
     writeHint(value === true);
     // logged out or session expired: delete the saved lists from this browser
-    if (value === false) forgetSavedLists();
+    if (value === false) {
+      forgetSavedLists();
+      setUser(null);
+    } else if (userInfo) {
+      setUser(userInfo);
+    }
     setAuthenticatedState(value);
   };
 
   useEffect(() => {
     fetch('/api/auth/check', { credentials: 'include' })
       .then((res) => res.json())
-      .then((data) => setAuthenticated(data.authenticated === true))
+      .then((data) => setAuthenticated(data.authenticated === true, data.user || null))
       .catch(() => setAuthenticated(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -62,7 +68,7 @@ export default function App() {
   }
 
   if (!authenticated) {
-    return <Login onLogin={() => setAuthenticated(true)} />;
+    return <Login onLogin={(userInfo) => setAuthenticated(true, userInfo)} />;
   }
 
   return (
@@ -72,6 +78,7 @@ export default function App() {
         onClose={() => setSidebarOpen(false)}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        restaurantName={user?.restaurantName}
         onLogout={() => {
           fetch('/api/logout', { method: 'POST', credentials: 'include' }).then(() =>
             setAuthenticated(false)

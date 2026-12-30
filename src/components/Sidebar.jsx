@@ -34,7 +34,9 @@ function ToggleTooltip() {
   );
 }
 
-export default function Sidebar({ open, onClose, onLogout, collapsed = false, onToggleCollapse }) {
+export default function Sidebar({ open, onClose, onLogout, collapsed = false, onToggleCollapse, restaurantName }) {
+  const brandTitle = restaurantName || 'OTTO';
+  const brandInitial = brandTitle.charAt(0).toUpperCase() || 'O';
   useEffect(() => {
     if (!onToggleCollapse) return undefined;
     const onKeyDown = (e) => {
@@ -74,7 +76,7 @@ export default function Sidebar({ open, onClose, onLogout, collapsed = false, on
               className="hidden lg:flex relative group w-10 h-10 rounded-full items-center justify-center hover:bg-gray-800 transition-colors cursor-pointer"
             >
               <span className="w-9 h-9 rounded-lg bg-brand-500 flex items-center justify-center text-white font-bold text-lg transition-all duration-200 group-hover:opacity-0 group-hover:scale-75">
-                O
+                {brandInitial}
               </span>
               <PanelLeft
                 size={19}
@@ -86,11 +88,11 @@ export default function Sidebar({ open, onClose, onLogout, collapsed = false, on
 
           <div className={`flex items-center gap-3 min-w-0 ${collapsed ? 'lg:hidden' : ''}`}>
             <div className="w-9 h-9 rounded-lg bg-brand-500 flex items-center justify-center text-white font-bold text-lg shrink-0">
-              O
+              {brandInitial}
             </div>
-            <div>
-              <h1 className="font-bold text-lg leading-tight">OTTO</h1>
-              <p className="text-xs text-gray-400">Food on Wheels</p>
+            <div className="min-w-0">
+              <h1 className="font-bold text-lg leading-tight truncate">{brandTitle}</h1>
+              <p className="text-xs text-gray-400">Restaurant Dashboard</p>
             </div>
           </div>
 

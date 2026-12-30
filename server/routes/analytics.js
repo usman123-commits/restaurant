@@ -1,17 +1,19 @@
 import { Router } from 'express';
 import { Order, Conversation, MenuItem } from '../models.js';
+import { userFilter } from '../lib/tenant.js';
 
 const router = Router();
 
 // GET /api/analytics
 router.get('/', async (req, res) => {
   try {
+    const scope = userFilter(req);
     // only the fields used below; conversations: just the distinct phone numbers (loading
     // every chat with all its messages made this slow enough to time out)
     const [orders, convPhones, menuItems] = await Promise.all([
-      Order.find({}, { timestamp: 1, totalAmount: 1, items: 1, phone: 1 }).lean(),
-      Conversation.distinct('phone'),
-      MenuItem.find({}, { item: 1, price: 1, category: 1 }).lean(),
+      Order.find(scope, { timestamp: 1, totalAmount: 1, items: 1, phone: 1 }).lean(),
+      Conversation.distinct('phone', scope),
+      MenuItem.find(scope, { item: 1, price: 1, category: 1 }).lean(),
     ]);
 
     // Build menu lookup map
