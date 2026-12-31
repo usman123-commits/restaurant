@@ -74,6 +74,41 @@ function toLocalDateStr(val) {
   return `${y}-${m}-${day}`;
 }
 
+// Pakistan Standard Time (Asia/Karachi) is permanently UTC+05:00 with no DST.
+const PKT_OFFSET_MS = 5 * 60 * 60 * 1000;
+
+function toKarachiParts(val = new Date()) {
+  const d = val instanceof Date ? val : new Date(val);
+  const safe = isNaN(d.getTime()) ? new Date() : d;
+  const pkt = new Date(safe.getTime() + PKT_OFFSET_MS);
+  const year = pkt.getUTCFullYear();
+  const month = String(pkt.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(pkt.getUTCDate()).padStart(2, '0');
+  const h24 = pkt.getUTCHours();
+  const minute = String(pkt.getUTCMinutes()).padStart(2, '0');
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return {
+    dateStr: `${year}-${month}-${day}`,
+    hour: String(h12).padStart(2, '0'),
+    minute,
+    period,
+  };
+}
+
+function karachiToUtcIso(dateStr, hourStr, minuteStr, period) {
+  const [y, m, d] = String(dateStr || '').split('-').map(Number);
+  if (!y || !m || !d) return new Date().toISOString();
+  let h = Number(hourStr);
+  const min = Number(minuteStr) || 0;
+  if (period === 'AM') {
+    if (h === 12) h = 0;
+  } else if (h !== 12) {
+    h += 12;
+  }
+  return new Date(Date.UTC(y, m - 1, d, h, min, 0, 0) - PKT_OFFSET_MS).toISOString();
+}
+
 function formatPhoneNumber(raw) {
   let digits = String(raw || '').replace(/\D/g, '');
   if (digits.startsWith('92') && digits.length === 12) {
@@ -123,7 +158,10 @@ export default function Orders() {
   const [phone, setPhone] = useState('');
   // New Order form: 'dine_in' (eaten here) or 'phone_call' (taken by phone, delivered by rider)
   const [newOrderType, setNewOrderType] = useState('dine_in');
-  const [orderDate, setOrderDate] = useState(getTodayStr);
+  const [orderDate, setOrderDate] = useState(() => toKarachiParts().dateStr);
+  const [orderHour, setOrderHour] = useState(() => toKarachiParts().hour);
+  const [orderMinute, setOrderMinute] = useState(() => toKarachiParts().minute);
+  const [orderPeriod, setOrderPeriod] = useState(() => toKarachiParts().period);
   const [deliveryArea, setDeliveryArea] = useState('');
   const [customDeliveryCharge, setCustomDeliveryCharge] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
@@ -367,9 +405,13 @@ export default function Orders() {
     const area = order.deliveryArea || '';
     const isPresetOrNoDc = !area || area === 'No DC' || deliveryAreas.some((a) => a.name === area);
 
+    const pkt = toKarachiParts(order.timestamp);
     setEditingOrder(order);
     setNewOrderType(type === 'delivery' ? 'phone_call' : type);
-    setOrderDate(toLocalDateStr(order.timestamp));
+    setOrderDate(pkt.dateStr);
+    setOrderHour(pkt.hour);
+    setOrderMinute(pkt.minute);
+    setOrderPeriod(pkt.period);
     setProfileName(order.profileName || '');
     setPhone(order.phone && order.phone !== 'not_provided' ? formatPhoneNumber(order.phone) : '');
     setDeliveryArea(area ? (isPresetOrNoDc ? area : 'Others') : '');
@@ -466,24 +508,9 @@ export default function Orders() {
 
     try {
       const finalPhone = phone.trim() ? phone.trim() : 'not_provided';
-      const now = new Date();
-      let timestamp = now.toISOString();
-      if (orderDate) {
-        const [y, m, d] = orderDate.split('-').map(Number);
-        if (y && m && d) {
-          const baseDate = editingOrder?.timestamp ? new Date(editingOrder.timestamp) : now;
-          const timeSource = !isNaN(baseDate) ? baseDate : now;
-          timestamp = new Date(
-            y,
-            m - 1,
-            d,
-            timeSource.getHours(),
-            timeSource.getMinutes(),
-            timeSource.getSeconds(),
-            timeSource.getMilliseconds()
-          ).toISOString();
-        }
-      }
+      const timestamp = orderDate
+        ? karachiToUtcIso(orderDate, orderHour, orderMinute, orderPeriod)
+        : new Date().toISOString();
       const isEditing = Boolean(editingOrder);
       const url = isEditing
         ? `/api/orders/${encodeURIComponent(editingOrder.orderId)}`
@@ -524,8 +551,12 @@ export default function Orders() {
         setEditPassword('');
         setPrintOnCreate(false);
         // Reset form
+        const pktNow = toKarachiParts();
         setNewOrderType('dine_in');
-        setOrderDate(getTodayStr());
+        setOrderDate(pktNow.dateStr);
+        setOrderHour(pktNow.hour);
+        setOrderMinute(pktNow.minute);
+        setOrderPeriod(pktNow.period);
         setDeliveryArea('');
         setCustomDeliveryCharge('');
         setDeliveryAddress('');
@@ -613,10 +644,14 @@ export default function Orders() {
           <button
             type="button"
             onClick={() => {
+              const pktNow = toKarachiParts();
               setEditingOrder(null);
               setEditPassword('');
               setNewOrderType('dine_in');
-              setOrderDate(getTodayStr());
+              setOrderDate(pktNow.dateStr);
+              setOrderHour(pktNow.hour);
+              setOrderMinute(pktNow.minute);
+              setOrderPeriod(pktNow.period);
               setDeliveryArea('');
               setCustomDeliveryCharge('');
               setDeliveryAddress('');
@@ -1067,7 +1102,7 @@ export default function Orders() {
 
               {/* Customer Info Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
                     Order Type
                   </label>
@@ -1103,6 +1138,54 @@ export default function Orders() {
                     required
                     className="w-full px-3.5 py-2.5 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent bg-gray-50/50"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase tracking-wider mb-1.5">
+                    Order Time (Karachi)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center flex-1 border border-gray-200 rounded-xl bg-gray-50/50 px-3 py-2 focus-within:ring-2 focus-within:ring-brand-500 focus-within:border-transparent">
+                      <Clock size={15} className="text-gray-400 mr-2 shrink-0" />
+                      <select
+                        aria-label="Order hour"
+                        value={orderHour}
+                        onChange={(e) => setOrderHour(e.target.value)}
+                        className="bg-transparent text-sm text-gray-900 font-medium focus:outline-none cursor-pointer"
+                      >
+                        {['12', '01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11'].map((h) => (
+                          <option key={h} value={h}>{h}</option>
+                        ))}
+                      </select>
+                      <span className="mx-1 text-gray-400 font-semibold">:</span>
+                      <select
+                        aria-label="Order minute"
+                        value={orderMinute}
+                        onChange={(e) => setOrderMinute(e.target.value)}
+                        className="bg-transparent text-sm text-gray-900 font-medium focus:outline-none cursor-pointer"
+                      >
+                        {Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0')).map((m) => (
+                          <option key={m} value={m}>{m}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex rounded-xl border border-gray-200 bg-gray-50/50 p-0.5 shrink-0">
+                      {['AM', 'PM'].map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setOrderPeriod(p)}
+                          className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                            orderPeriod === p
+                              ? 'bg-brand-500 text-white shadow-sm'
+                              : 'text-gray-600 hover:text-gray-900'
+                          }`}
+                        >
+                          {p}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 <div>
