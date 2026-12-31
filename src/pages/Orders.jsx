@@ -5,6 +5,7 @@ import {
   MapPin,
   Phone,
   ChevronDown,
+  ChevronUp,
   Search,
   Plus,
   X,
@@ -96,11 +97,23 @@ function toKarachiParts(val = new Date()) {
   };
 }
 
+function normalizeHour(val) {
+  const n = parseInt(String(val || '').replace(/\D/g, ''), 10);
+  if (isNaN(n) || n < 1) return '12';
+  return String(Math.min(12, n)).padStart(2, '0');
+}
+
+function normalizeMinute(val) {
+  const n = parseInt(String(val || '').replace(/\D/g, ''), 10);
+  if (isNaN(n) || n < 0) return '00';
+  return String(Math.min(59, n)).padStart(2, '0');
+}
+
 function karachiToUtcIso(dateStr, hourStr, minuteStr, period) {
   const [y, m, d] = String(dateStr || '').split('-').map(Number);
   if (!y || !m || !d) return new Date().toISOString();
-  let h = Number(hourStr);
-  const min = Number(minuteStr) || 0;
+  let h = Number(normalizeHour(hourStr));
+  const min = Number(normalizeMinute(minuteStr));
   if (period === 'AM') {
     if (h === 12) h = 0;
   } else if (h !== 12) {
@@ -1145,29 +1158,103 @@ export default function Orders() {
                     Order Time (Karachi)
                   </label>
                   <div className="flex items-center gap-2">
-                    <div className="flex items-center flex-1 border border-gray-200 rounded-xl bg-gray-50/50 px-3 py-2 focus-within:ring-2 focus-within:ring-brand-500 focus-within:border-transparent">
+                    <div className="flex items-center flex-1 border border-gray-200 rounded-xl bg-gray-50/50 px-2.5 py-1.5 focus-within:ring-2 focus-within:ring-brand-500 focus-within:border-transparent">
                       <Clock size={15} className="text-gray-400 mr-2 shrink-0" />
-                      <select
-                        aria-label="Order hour"
-                        value={orderHour}
-                        onChange={(e) => setOrderHour(e.target.value)}
-                        className="bg-transparent text-sm text-gray-900 font-medium focus:outline-none cursor-pointer"
-                      >
-                        {['12', '01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11'].map((h) => (
-                          <option key={h} value={h}>{h}</option>
-                        ))}
-                      </select>
+                      {/* Hour input + up/down arrows */}
+                      <div className="flex items-center gap-0.5">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={2}
+                          aria-label="Order hour"
+                          placeholder="HH"
+                          value={orderHour}
+                          onChange={(e) => setOrderHour(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                          onBlur={() => setOrderHour((h) => normalizeHour(h))}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                              e.preventDefault();
+                              const cur = Number(normalizeHour(orderHour));
+                              const next = e.key === 'ArrowUp' ? (cur % 12) + 1 : ((cur + 10) % 12) + 1;
+                              setOrderHour(String(next).padStart(2, '0'));
+                            }
+                          }}
+                          className="w-7 text-center bg-transparent text-sm text-gray-900 font-medium focus:outline-none tabular-nums"
+                        />
+                        <div className="flex flex-col leading-none">
+                          <button
+                            type="button"
+                            aria-label="Increase hour"
+                            onClick={() => {
+                              const cur = Number(normalizeHour(orderHour));
+                              setOrderHour(String((cur % 12) + 1).padStart(2, '0'));
+                            }}
+                            className="text-gray-400 hover:text-brand-600 p-0.5"
+                          >
+                            <ChevronUp size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Decrease hour"
+                            onClick={() => {
+                              const cur = Number(normalizeHour(orderHour));
+                              setOrderHour(String(((cur + 10) % 12) + 1).padStart(2, '0'));
+                            }}
+                            className="text-gray-400 hover:text-brand-600 p-0.5"
+                          >
+                            <ChevronDown size={12} />
+                          </button>
+                        </div>
+                      </div>
+
                       <span className="mx-1 text-gray-400 font-semibold">:</span>
-                      <select
-                        aria-label="Order minute"
-                        value={orderMinute}
-                        onChange={(e) => setOrderMinute(e.target.value)}
-                        className="bg-transparent text-sm text-gray-900 font-medium focus:outline-none cursor-pointer"
-                      >
-                        {Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0')).map((m) => (
-                          <option key={m} value={m}>{m}</option>
-                        ))}
-                      </select>
+
+                      {/* Minute input + up/down arrows */}
+                      <div className="flex items-center gap-0.5">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={2}
+                          aria-label="Order minute"
+                          placeholder="MM"
+                          value={orderMinute}
+                          onChange={(e) => setOrderMinute(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                          onBlur={() => setOrderMinute((m) => normalizeMinute(m))}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                              e.preventDefault();
+                              const cur = Number(normalizeMinute(orderMinute));
+                              const next = e.key === 'ArrowUp' ? (cur + 1) % 60 : (cur + 59) % 60;
+                              setOrderMinute(String(next).padStart(2, '0'));
+                            }
+                          }}
+                          className="w-7 text-center bg-transparent text-sm text-gray-900 font-medium focus:outline-none tabular-nums"
+                        />
+                        <div className="flex flex-col leading-none">
+                          <button
+                            type="button"
+                            aria-label="Increase minute"
+                            onClick={() => {
+                              const cur = Number(normalizeMinute(orderMinute));
+                              setOrderMinute(String((cur + 1) % 60).padStart(2, '0'));
+                            }}
+                            className="text-gray-400 hover:text-brand-600 p-0.5"
+                          >
+                            <ChevronUp size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Decrease minute"
+                            onClick={() => {
+                              const cur = Number(normalizeMinute(orderMinute));
+                              setOrderMinute(String((cur + 59) % 60).padStart(2, '0'));
+                            }}
+                            className="text-gray-400 hover:text-brand-600 p-0.5"
+                          >
+                            <ChevronDown size={12} />
+                          </button>
+                        </div>
+                      </div>
                     </div>
                     <div className="flex rounded-xl border border-gray-200 bg-gray-50/50 p-0.5 shrink-0">
                       {['AM', 'PM'].map((p) => (
